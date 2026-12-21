@@ -15,13 +15,17 @@
  */
 
 import { expect, test, describe, beforeAll, afterAll } from "bun:test";
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir, homedir, networkInterfaces } from "node:os";
-import { createApp } from "../index";
+import { closeStorage, createApp } from "../index";
+import { MAX_INPUT_LENGTH, MAX_NAME_LENGTH } from "@yousim/core";
 import { MemoryStorage } from "@yousim/core/storage";
 import type { Storage } from "@yousim/core/storage";
 import { REPO_ROOT } from "../../../../scripts/hermetic";
+import { startFakeProvider, type FakeProvider } from "../../../cli/src/__tests__/fake-provider";
+
+const savedEnv = { YOUSIM_HOME: process.env.YOUSIM_HOME, YOUSIM_DB: process.env.YOUSIM_DB };
 
 let dbHome: string;
 let app: ReturnType<typeof createApp>;
@@ -35,7 +39,28 @@ beforeAll(() => {
   app = createApp();
 });
 
-afterAll(() => rmSync(dbHome, { recursive: true, force: true }));
+/**
+ * Windows refuses to delete an open file, and can hold one briefly after its
+ * process exits. Leftover temp files are worth a warning, not a failed suite.
+ */
+function removeTemp(dir: string) {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch (error) {
+    console.warn(`boundary.test.ts: could not remove ${dir}:`, error);
+  }
+}
+
+afterAll(() => {
+  // This process holds the database too, through the API's own handle.
+  closeStorage();
+  // bun:sqlite keeps the file open until its statements are collected.
+  Bun.gc(true);
+  removeTemp(dbHome);
+  for (const [k, v] of Object.entries(savedEnv)) {
+    v === undefined ? delete process.env[k] : (process.env[k] = v);
+  }
+});
 
 const url = (path: string) => `http://localhost:3000${path}`;
 
@@ -96,7 +121,10 @@ async function withServer<T>(
     v === undefined ? delete env[k] : (env[k] = v);
   }
 
-  const proc = Bun.spawn([process.execPath, join(REPO_ROOT, "src", "api", "src", "index.ts")], {
+  // --no-env-file: Bun would otherwise load the developer's ./.env into this
+  // child and hand real provider keys to tests that make model calls.
+  const entry = join(REPO_ROOT, "src", "api", "src", "index.ts");
+  const proc = Bun.spawn([process.execPath, "--no-env-file", entry], {
     cwd: REPO_ROOT,
     env,
     stdout: "pipe",
@@ -211,7 +239,7 @@ describe("a fresh install", () => {
         expect(await construct.text()).not.toContain("FOREIGN KEY");
       });
     } finally {
-      rmSync(fresh, { recursive: true, force: true });
+      removeTemp(fresh);
     }
   }, 30_000);
 });
@@ -284,6 +312,153 @@ describe("cross-origin", () => {
     const body = (await after.json()) as { messages?: unknown[]; error?: string };
     expect(body.error).toBeUndefined();
   });
+
+  // The guard is two locks, and the test above trips both at once, so either
+  // could be deleted without it noticing. Each of these trips exactly one.
+  test("a foreign Origin is refused even with the local header", async () => {
+    const res = await post("/reset", undefined, {
+      Origin: "https://evil.example",
+      "X-YouSim-Local": "1",
+    });
+    expect(res.status).toBe(403);
+  });
+
+  test("a browser request without the local header is refused even from a local Origin", async () => {
+    for (const headers of [
+      { Origin: "http://localhost:5173" },
+      { "Sec-Fetch-Site": "cross-site" },
+    ] as Record<string, string>[]) {
+      expect((await post("/reset", undefined, headers)).status).toBe(403);
+    }
+  });
+
+  test("a local Origin with the local header is allowed", async () => {
+    const res = await post("/reset", undefined, {
+      Origin: "http://localhost:5173",
+      "X-YouSim-Local": "1",
+    });
+    expect(res.status).toBe(200);
+  });
+});
+
+/** The real server against a loopback provider; see fake-provider.ts. */
+describe("model calls", () => {
+  /** A server with this account connected and nothing in its environment. */
+  async function withAccount(fn: (base: string, fake: FakeProvider) => Promise<void>) {
+    const fake = startFakeProvider();
+    const home = mkdtempSync(join(tmpdir(), "yousim-account-"));
+    writeFileSync(
+      join(home, "credentials.json"),
+      JSON.stringify({ openai: { key: "not-a-real-key", connected_at: "2026-01-01T00:00:00Z" } })
+    );
+    try {
+      await withServer(
+        {
+          YOUSIM_HOME: home,
+          YOUSIM_DB: join(home, "account.db"),
+          OPENAI_BASE_URL: fake.url,
+          PROVIDER: undefined,
+          OPENAI_API_KEY: undefined,
+        },
+        (base) => fn(base, fake)
+      );
+    } finally {
+      fake.stop();
+      removeTemp(home);
+    }
+  }
+
+  const json = (body: unknown) => ({
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  test("the server uses the account `yousim connect` saved", async () => {
+    await withAccount(async (base, fake) => {
+      fake.reply = "hello from the fake";
+      const { session_id } = (await (await fetch(`${base}/reset`, { method: "POST" })).json()) as {
+        session_id: string;
+      };
+      const res = await fetch(`${base}/manual`, json({ session_id, command: "/locate ada" }));
+      expect(await res.text()).toBe("hello from the fake");
+      expect(fake.calls).toHaveLength(1);
+
+      // And the reply was saved once the stream finished.
+      const saved = await (await fetch(`${base}/session?session_id=${session_id}`)).text();
+      expect(saved).toContain("hello from the fake");
+    });
+  }, 30_000);
+
+  test("/identity cannot be triggered by another site", async () => {
+    await withAccount(async (base, fake) => {
+      // Give the session a summary, so the route would really call the model.
+      const { session_id } = (await (
+        await fetch(`${base}/v1/construct`, json({ message: "ada" }))
+      ).json()) as { session_id: string };
+      await fetch(`${base}/v1/construct/summary`, json({ session_id }));
+      const before = fake.calls.length;
+      expect(before).toBe(2);
+
+      const target = `${base}/identity?session_id=${session_id}`;
+      const headers = { Origin: "https://evil.example" };
+      await fetch(target, { headers });
+      expect((await fetch(target, { method: "POST", headers })).status).toBe(403);
+      expect(fake.calls).toHaveLength(before);
+
+      // The positive half: the same request from a non-browser caller works.
+      expect((await fetch(target, { method: "POST" })).status).toBe(200);
+      expect(fake.calls.length).toBeGreaterThan(before);
+    });
+  }, 30_000);
+});
+
+describe("length limits", () => {
+  test("an over-long name is refused on every route that takes one", async () => {
+    const session = await newSession();
+    const name = "x".repeat(146_854);
+    const put = await app.handle(
+      new Request(url(`/sessions/${session}/metadata`), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      })
+    );
+    for (const res of [
+      put,
+      await get(`/user?name=${name}`),
+      await post("/v1/construct/summary", { session_id: session, name }),
+    ]) {
+      expect(res.status).toBe(413);
+      expect(((await res.json()) as { error: string }).error).toContain("146854");
+    }
+  });
+
+  test("a name exactly at the limit is accepted", async () => {
+    expect((await get(`/user?name=${"x".repeat(MAX_NAME_LENGTH)}`)).status).toBe(200);
+  });
+
+  test("over-long input is refused before it is stored or sent", async () => {
+    const session = await newSession();
+    const text = "x".repeat(MAX_INPUT_LENGTH + 1);
+    const chat = { original_session_id: session, summary_id: "", summary_message_id: "" };
+    for (const [path, body] of [
+      ["/manual", { session_id: session, command: text }],
+      ["/constructor", { session_id: session, command: text }],
+      ["/v1/construct", { session_id: session, message: text }],
+      ["/chat", { ...chat, session_id: session, command: text }],
+      [
+        "/chat",
+        { ...chat, session_id: session, command: "hi", prompt: [{ role: "user", content: text }] },
+      ],
+    ] as const) {
+      expect({ path, status: (await post(path, body)).status }).toEqual({ path, status: 413 });
+    }
+    const after = (await (await get(`/session?session_id=${session}`)).json()) as {
+      messages: unknown[];
+    };
+    expect(after.messages).toHaveLength(0);
+  });
 });
 
 describe("malformed and oversized bodies", () => {
@@ -355,20 +530,30 @@ describe("error responses", () => {
     expect(leaksAPath(text)).toBeUndefined();
   });
 
-  test("a model call with no credential leaks no path and no key", async () => {
+  test("a model call with no credential says why, and leaks no path or key", async () => {
     // The most likely failure a real user hits: no provider key configured.
-    //
-    // /manual streams, so the response headers are already sent when the model
-    // call fails and the handler calls controller.error(). Reading the body
-    // therefore rejects rather than returning JSON — noted as a finding, not
-    // asserted here. What is asserted is that nothing observable on the way
-    // out names a path on this machine or looks like a credential.
+    // The streaming routes used to answer 200 and then drop the connection, so
+    // the web UI showed a blank reply.
     const session = await newSession();
-    const res = await post("/manual", { session_id: session, command: "ls" });
-    const text = await res.text().catch((e: Error) => e.message);
+    for (const [path, body] of [
+      ["/manual", { session_id: session, command: "ls" }],
+      ["/auto", { session_id: session }],
+    ] as const) {
+      const res = await post(path, body);
+      const text = await res.text();
+      expect(res.status).toBe(500);
+      expect((JSON.parse(text) as { error: string }).error).toContain("yousim connect");
+      expect(leaksAPath(text)).toBeUndefined();
+      expect(text).not.toContain("sk-");
+    }
+  });
 
-    expect(leaksAPath(text)).toBeUndefined();
-    expect(text).not.toContain("sk-");
+  test("an export filename cannot break out of its header", async () => {
+    const res = await get(`/export/${encodeURIComponent('a"; filename="evil.sh\r\nX-Bad: 1')}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-disposition")).toMatch(
+      /^attachment; filename="yousim_conversation_[\w-]+\.json"$/
+    );
   });
 
   test("no stack trace reaches the client", async () => {
@@ -424,6 +609,7 @@ describe("identity and state", () => {
     expect(await store.getMessages(mine.id, "user-b")).toHaveLength(0);
     expect(await store.getSessions("user-b")).toHaveLength(0);
     expect(await store.getSessions("user-a")).not.toHaveLength(0);
+    store.close();
   });
 
   test("the API wrote to the isolated database and nowhere else", async () => {
@@ -512,7 +698,7 @@ describe("injected storage and user resolution", () => {
       ["/sessions", "GET"],
       ["/session", "GET"],
       ["/summary?session_id=x", "GET"],
-      ["/identity?session_id=x", "GET"],
+      ["/identity?session_id=x", "POST"],
       ["/export/x", "GET"],
       ["/user?name=nobody", "GET"],
       ["/reset", "POST"],

@@ -38,10 +38,10 @@ import {
 import type { StoredSession, ModelConfig, Provider } from "@yousim/core";
 import {
   resolveModel,
-  setCredentialResolver,
-  loadCredential,
+  resolveProvider,
+  useConnectedAccount,
   listCredentials,
-  connectedProvider,
+  tooLong,
   neutralizeCwdEnv,
   parseInput,
   buildRegistry,
@@ -63,9 +63,7 @@ neutralizeCwdEnv();
 
 // A key linked with `yousim connect` should work without any env var. Env
 // still wins, so CI and one-off overrides need no disconnect.
-setCredentialResolver((provider: Provider) =>
-  provider === "openrouter" ? loadCredential("openrouter") : undefined
-);
+useConnectedAccount();
 import * as readline from "readline";
 import { writeFile } from "node:fs/promises";
 import chalk from "chalk";
@@ -91,12 +89,51 @@ function createRl() {
   });
 }
 
-function readInput(rl: readline.Interface, prompt: string): Promise<string> {
+function readLine(rl: readline.Interface, prompt: string): Promise<string> {
   return new Promise((resolve) => {
     rl.question(prompt, (answer) => {
       resolve(answer.trim());
     });
   });
+}
+
+/**
+ * Lines up to the first blank one.
+ *
+ * Listens for lines instead of asking for them one by one: a paste arrives as a
+ * single chunk, and every line after the first landed before the next question
+ * was up, so all but the first were silently dropped.
+ */
+function readPaste(rl: readline.Interface): Promise<string> {
+  return new Promise((resolve) => {
+    const lines: string[] = [];
+    const onLine = (raw: string) => {
+      const line = raw.trim();
+      if (line) {
+        lines.push(line);
+        return;
+      }
+      rl.off("line", onLine);
+      resolve(lines.join("\n"));
+    };
+    rl.on("line", onLine);
+    rl.setPrompt("");
+    rl.prompt();
+  });
+}
+
+/** Refuses over-long input and asks again, so no prompt can pass it on. */
+async function readInput(
+  rl: readline.Interface,
+  prompt: string,
+  kind: "name" | "input" = "input"
+): Promise<string> {
+  for (;;) {
+    const answer = await readLine(rl, prompt);
+    const problem = tooLong(kind, answer);
+    if (!problem) return answer;
+    console.log(theme.info(`  ${problem}`));
+  }
 }
 
 const PROVIDERS = ["anthropic", "openrouter", "openai", "groq"] as const;
@@ -106,7 +143,7 @@ function getAgentOptions(): ModelConfig {
   // anthropic. Falling straight to anthropic would mean `yousim connect`
   // followed by `yousim` fails with "no API key" despite having just
   // connected one — the single most confusing thing this CLI could do.
-  const raw = process.env.PROVIDER ?? connectedProvider() ?? "anthropic";
+  const raw: string = resolveProvider();
 
   // PROVIDER is user input, so validate rather than trusting the cast.
   if (!PROVIDERS.includes(raw as Provider)) {
@@ -471,7 +508,7 @@ async function runSimulator(rl: readline.Interface, resumeId?: string) {
     // reach at the only prompt a new user has seen, so `help` became an
     // identity called "help".
     for (;;) {
-      const input = await readInput(rl, "Enter a name: ");
+      const input = await readInput(rl, "Enter a name: ", "name");
       const parsed = parseInput(input, registry.keys());
 
       if (parsed.kind === "meta") {
@@ -582,7 +619,7 @@ async function runConstructor(rl: readline.Interface): Promise<{ summary: string
   console.log(theme.info("\nIdentity Constructor"));
   console.log(theme.info('Build a new identity through conversation. Type "done" when finished.\n'));
 
-  const name = await readInput(rl, theme.constructor("What name should this identity have? "));
+  const name = await readInput(rl, theme.constructor("What name should this identity have? "), "name");
   if (name === "exit") return null;
 
   const constructorHistory: Message[] = [];
@@ -666,19 +703,12 @@ async function runChat(rl: readline.Interface, summary?: string, identityName?: 
     console.log(theme.info("\nChat Mode"));
     console.log(theme.info("Paste or type the identity summary, then press Enter twice when done:\n"));
 
-    let lines: string[] = [];
-    let emptyCount = 0;
-    while (true) {
-      const line = await readInput(rl, "");
-      if (line === "") {
-        emptyCount++;
-        if (emptyCount >= 1) break;
-      } else {
-        emptyCount = 0;
-        lines.push(line);
-      }
+    for (;;) {
+      activeSummary = await readPaste(rl);
+      const problem = tooLong("input", activeSummary);
+      if (!problem) break;
+      console.log(theme.info(`  ${problem} Paste a shorter one:`));
     }
-    activeSummary = lines.join("\n");
 
     if (!activeSummary.trim()) {
       console.log(theme.info("No summary provided. Exiting chat mode."));
@@ -686,7 +716,7 @@ async function runChat(rl: readline.Interface, summary?: string, identityName?: 
     }
 
     if (!name) {
-      name = await readInput(rl, theme.identity("Identity name: "));
+      name = await readInput(rl, theme.identity("Identity name: "), "name");
     }
   }
 

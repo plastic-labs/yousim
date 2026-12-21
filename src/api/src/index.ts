@@ -13,9 +13,10 @@ import {
   Identity,
   INITIAL_PROMPT,
   INITIAL_RESPONSE,
-  createStorage,
+  SqliteStorage,
+  tooLong,
+  useConnectedAccount,
 } from "@yousim/core";
-import type { Storage } from "@yousim/core";
 import type { AppOptions } from "@yousim/core/contract";
 import { detectDone } from "./detect-done";
 import { formatIdentityMd, formatSoulMd } from "./formatters";
@@ -28,12 +29,18 @@ import { formatIdentityMd, formatSoulMd } from "./formatters";
 
 const LOCAL_USER = "local";
 
-let _storage: Storage | null = null;
-function getStorage(): Storage {
+let _storage: SqliteStorage | null = null;
+function getStorage(): SqliteStorage {
   if (!_storage) {
-    _storage = createStorage("sqlite");
+    _storage = new SqliteStorage();
   }
   return _storage;
+}
+
+/** Release the local database. Windows refuses to delete a file that is open. */
+export function closeStorage() {
+  _storage?.close();
+  _storage = null;
 }
 
 // The built frontend, in the two layouts that actually exist. In the published
@@ -140,6 +147,60 @@ const forbidden = (reason: string) =>
   });
 
 /**
+ * Why a request's text cannot be sent on, or undefined when it can.
+ *
+ * Checked by field name in one hook rather than per handler, so a new route
+ * that takes a `message` or a `name` is covered without remembering to be.
+ */
+function overLimit(fields: Record<string, unknown>): string | undefined {
+  const { name, command, message, insights, prompt } = fields;
+  const inputs = [command, message, insights];
+  if (Array.isArray(prompt)) inputs.push(...prompt.map((m) => m?.content));
+
+  if (typeof name === "string") {
+    const problem = tooLong("name", name);
+    if (problem) return problem;
+  }
+  for (const text of inputs) {
+    const problem = typeof text === "string" && tooLong("input", text);
+    if (problem) return problem;
+  }
+}
+
+/**
+ * Stream an agent's reply as plain text.
+ *
+ * The first chunk is awaited before responding. Nearly every failure (no key,
+ * expired key, retired model, rate limit) happens before it, and once a 200 has
+ * gone out there is no way left to say why: the client just sees the connection
+ * drop. Rejecting here lets the route answer with an error that has a reason.
+ */
+async function streamReply(
+  chunks: AsyncGenerator<string>,
+  onComplete?: (text: string) => Promise<unknown>
+): Promise<Response> {
+  let next = await chunks.next();
+  let text = "";
+  const stream = new ReadableStream({
+    async start(controller) {
+      try {
+        while (!next.done) {
+          text += next.value;
+          controller.enqueue(next.value);
+          next = await chunks.next();
+        }
+        await onComplete?.(text);
+        controller.close();
+      } catch (error) {
+        console.error("Error in stream:", error);
+        controller.error(error);
+      }
+    },
+  });
+  return new Response(stream, { headers: { "Content-Type": "text/plain" } });
+}
+
+/**
  * Feature-detected, never a build flag: one artifact is run by both runtimes.
  */
 const IS_BUN = typeof (globalThis as { Bun?: unknown }).Bun !== "undefined";
@@ -221,6 +282,13 @@ export const createApp = (opts?: AppOptions) => {
         storage: resolveStorage({ token: auth?.replace(/^Bearer\s+/i, "") ?? null }),
       };
     })
+    .onBeforeHandle(({ body, query, set }) => {
+      const problem = overLimit({ ...query, ...(body as object | undefined) });
+      if (problem) {
+        set.status = 413;
+        return { error: problem };
+      }
+    })
     // Not "Bun/Elysia version" any more: this server runs on Node as well,
     // and a health endpoint that names the wrong runtime is a small lie in the
     // one place people look when they are already confused.
@@ -283,27 +351,9 @@ export const createApp = (opts?: AppOptions) => {
           history: [...simulatorHistory, { role: "user", content: command }],
         });
 
-        let responseText = "";
-        const stream = new ReadableStream({
-          async start(controller) {
-            try {
-              for await (const chunk of simulator.stream()) {
-                responseText += chunk;
-                controller.enqueue(chunk);
-              }
-
-              await storage.insertMessage(session_id, userId, responseText, false);
-              controller.close();
-            } catch (streamError: any) {
-              console.error("Error in simulation stream:", streamError);
-              controller.error(streamError);
-            }
-          },
-        });
-
-        return new Response(stream, {
-          headers: { "Content-Type": "text/plain" },
-        });
+        return await streamReply(simulator.stream(), (text) =>
+          storage.insertMessage(session_id, userId, text, false)
+        );
       } catch (error: any) {
         console.error("Error in simulation:", error);
         set.status = 500;
@@ -342,23 +392,7 @@ export const createApp = (opts?: AppOptions) => {
           history: gaslitHistory,
         });
 
-        const stream = new ReadableStream({
-          async start(controller) {
-            try {
-              for await (const chunk of gaslitClaude.stream()) {
-                controller.enqueue(chunk);
-              }
-              controller.close();
-            } catch (streamError: any) {
-              console.error("Error in auto stream:", streamError);
-              controller.error(streamError);
-            }
-          },
-        });
-
-        return new Response(stream, {
-          headers: { "Content-Type": "text/plain" },
-        });
+        return await streamReply(gaslitClaude.stream());
       } catch (error: any) {
         console.error("Error in auto:", error);
         set.status = 500;
@@ -444,7 +478,9 @@ export const createApp = (opts?: AppOptions) => {
         return { error: error.message };
       }
     })
-    .get("/identity", async ({ query, userId, set, storage }) => {
+    // POST because it makes paid model calls. As a GET it was outside the guard
+    // above, so any page the user had open could spend their credit.
+    .post("/identity", async ({ query, userId, set, storage }) => {
       if (!userId) {
         set.status = 401;
         return { error: "Unauthorized" };
@@ -683,7 +719,7 @@ export const createApp = (opts?: AppOptions) => {
         return new Response(JSON.stringify(formatted_messages, null, 2), {
           headers: {
             "Content-Type": "application/json",
-            "Content-Disposition": `attachment; filename="yousim_conversation_${session_id}.json"`,
+            "Content-Disposition": `attachment; filename="yousim_conversation_${session_id.replace(/[^\w-]/g, "_")}.json"`,
           },
         });
       } catch (error: any) {
@@ -893,6 +929,10 @@ export const startServer = async () => {
         `\`server\` — a compiled standalone binary cannot serve them.`
     );
   }
+
+  // Here rather than in createApp(): a downstream consumer reusing the routes
+  // must not pick up whatever account is connected on the machine it runs on.
+  useConnectedAccount();
 
   const app = createApp();
   const port = Number(process.env.PORT || 3000);

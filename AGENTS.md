@@ -49,6 +49,9 @@ and none is redundant:
   sends neither `Origin` nor `Sec-Fetch-Site` and is not gated, because a
   hostile page cannot impersonate one.
 
+  Only those four methods are gated, so **a route that spends model credit must
+  not be a GET**. `/identity` was one, and any open page could trigger it.
+
 `HOST` is in `CWD_ENV_KEYS` for the same reason `OPENAI_BASE_URL` is: a cloned
 repo's `./.env` must not be able to widen the bind.
 
@@ -285,9 +288,18 @@ was the OpenRouter default until every Claude 3.x was dropped and it began
 a bare name there is either another provider's id or a retired one.
 
 `setCredentialResolver()` is the injection seam for surfaces that have a
-credential store. The CLI passes one that reads the connected OpenRouter key.
-It is injected rather than imported so `model.ts` stays free of filesystem
-imports — see invariant 1.
+credential store. It is injected rather than imported so `model.ts` stays free
+of filesystem imports — see invariant 1. Local entry points do not call it
+directly: `useConnectedAccount()` in `credentials.ts` supplies both the connected
+provider and its key, and the CLI and `startServer()` both call that.
+`createApp()` must not, or a downstream consumer would inherit whatever account
+is connected on its host.
+
+### `limits.ts` — input length
+
+`tooLong()` holds the caps on names and free-form input. The CLI applies it in
+`readInput()`, the API in one `onBeforeHandle` hook keyed on field name. Input
+over a cap is refused with both numbers, never truncated.
 
 ### `config.ts` — one resolver
 
@@ -372,15 +384,16 @@ Consequences:
 
 - A `try`/`catch` around `await streamText(...)` or around iteration of
   `.textStream` is **decorative**. It cannot catch a 401, a 404 from a retired
-  model id, a rate limit, or a context-length error. The ones currently in
-  `simulate.ts` and `src/cli/src/cli.ts` catch nothing in practice.
+  model id, a rate limit, or a context-length error. The one in
+  `simulate.ts` catches only a missing key.
 - The user-visible symptom is a silent empty response, which is
   indistinguishable from a model that declined to answer — and is exactly the
   failure mode most likely to be misread as "YouSim is broken".
-- Nothing in this tree passes `onError` yet, so provider errors are currently
-  swallowed. If you are adding real error surfacing, `onError` is the seam;
-  removing a decorative `catch` without adding one makes things no worse but no
-  better either.
+- `streamFromModel()` in `agents.ts` captures `onError` and throws once the
+  stream ends, which is what makes a `catch` around an agent's stream real.
+- Over HTTP a reason can only be sent before the 200 is. `streamReply()` in
+  `src/api` therefore waits for the first chunk before responding; a failure
+  after that can only cut the connection, and the web UI says so.
 
 `streamText` is also not async in v5 — it returns its result synchronously.
 The `await` in front of it in `simulate.ts` is a no-op.

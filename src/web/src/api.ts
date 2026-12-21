@@ -13,12 +13,15 @@ function buildHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+/** The server's own reason when it gave one: that is the part a user can act on. */
+async function failure(res: Response, fallback: string): Promise<Error> {
+  const body = await res.json().catch(() => null);
+  return new Error(body?.error || `${fallback} (status ${res.status})`);
+}
+
 async function streamRequest(url: string, options: RequestInit): Promise<ReadableStreamDefaultReader<string>> {
   const res = await fetch(url, options);
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(text || `Request failed with status ${res.status}`);
-  }
+  if (!res.ok) throw await failure(res, 'Request failed');
 
   const reader = res.body?.pipeThrough(new TextDecoderStream()).getReader();
   if (!reader) {
@@ -40,7 +43,7 @@ export const api = {
       headers: buildHeaders(),
     });
 
-    if (!res.ok) throw new Error('Failed to reset session');
+    if (!res.ok) throw await failure(res, 'Failed to reset session');
     return res.json();
   },
 
@@ -52,7 +55,7 @@ export const api = {
       body: JSON.stringify({ session_id: sessionId, command }),
     });
 
-    if (!res.ok) throw new Error('Failed to send message');
+    if (!res.ok) throw await failure(res, 'Failed to send message');
     return res.text();
   },
 
@@ -71,7 +74,7 @@ export const api = {
       body: JSON.stringify({ session_id: sessionId }),
     });
 
-    if (!res.ok) throw new Error('Failed to send auto command');
+    if (!res.ok) throw await failure(res, 'Failed to send auto command');
     return res.text();
   },
 
@@ -90,7 +93,7 @@ export const api = {
       headers: buildHeaders(),
     });
 
-    if (!res.ok) throw new Error('Failed to get session');
+    if (!res.ok) throw await failure(res, 'Failed to get session');
     return res.json();
   },
 
@@ -101,7 +104,7 @@ export const api = {
       headers: buildHeaders(),
     });
 
-    if (!res.ok) throw new Error('Failed to get sessions');
+    if (!res.ok) throw await failure(res, 'Failed to get sessions');
     return res.json();
   },
 
@@ -112,7 +115,7 @@ export const api = {
       body: JSON.stringify(metadata),
     });
 
-    if (!res.ok) throw new Error('Failed to update session metadata');
+    if (!res.ok) throw await failure(res, 'Failed to update session metadata');
     return res.json();
   },
 };

@@ -1,3 +1,5 @@
+import { version } from "../../launcher/package.json";
+
 export const terminalConfig = {
   ascii: [
     "██╗   ██╗ ██████╗ ██╗   ██╗███████╗██╗███╗   ███╗",
@@ -8,7 +10,7 @@ export const terminalConfig = {
     "   ╚═╝    ╚═════╝  ╚═════╝ ╚══════╝╚═╝╚═╝     ╚═╝",
   ],
   title: "YouSim",
-  version: "v1.2.1",
+  version: `v${version}`,
   username: "simulator",
   hostname: "anthropic",
   colors: {
@@ -46,18 +48,11 @@ export const simCommands = [
   ["/[create]", "Invent your own command to interact with the latent space"],
 ];
 
+// Only what App.tsx handles: anything else typed is sent to the simulator.
 export const metaCommands = [
   ["help", "Access this command list at any time"],
   ["clear", "Clear the terminal"],
-  ["login [email]", "Use an email to login"],
-  ["login [code]", "Submit the code you receive to finish the login process"],
-  ["whoami", "Confirm login"],
-  ["logout", "Log out of the current session"],
-  ["sessions", "List all available sessions (must be logged in)"],
-  ["session [index]", "Load a specific session (must be logged in)"],
   ["reset", "Create a new session"],
-  ["share", "Generate a shareable link for a read only copy of the session"],
-  ["export", "Download a transcript of the session"],
 ];
 
 export const keyHints = [

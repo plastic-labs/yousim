@@ -40,7 +40,12 @@ function env(name: string): string | undefined {
 }
 
 export function resolveProvider(cfg: ModelConfig = {}): Provider {
-  return cfg.provider ?? (env("PROVIDER") as Provider | undefined) ?? "anthropic";
+  return (
+    cfg.provider ??
+    (env("PROVIDER") as Provider | undefined) ??
+    connectedProviderResolver?.() ??
+    "anthropic"
+  );
 }
 
 export function resolveModel(cfg: ModelConfig = {}): string {
@@ -52,14 +57,20 @@ export function resolveModel(cfg: ModelConfig = {}): string {
 }
 
 /**
- * Optional fallback consulted after cfg.apiKey and env, set by surfaces that
- * have a credential store (the CLI). Injected rather than imported so this
- * module stays free of filesystem imports and usable in a browser.
+ * Optional fallbacks consulted after the call's config and env, set by surfaces
+ * that have a credential store (see `useConnectedAccount` in credentials.ts).
+ * Injected rather than imported so this module stays free of filesystem imports
+ * and usable in a browser.
  */
 let credentialResolver: ((provider: Provider) => string | undefined) | null = null;
+let connectedProviderResolver: (() => Provider | undefined) | null = null;
 
-export function setCredentialResolver(fn: (provider: Provider) => string | undefined) {
-  credentialResolver = fn;
+export function setCredentialResolver(
+  key: (provider: Provider) => string | undefined,
+  provider?: () => Provider | undefined
+) {
+  credentialResolver = key;
+  connectedProviderResolver = provider ?? null;
 }
 
 function resolveApiKey(provider: Provider, cfg: ModelConfig): string | undefined {

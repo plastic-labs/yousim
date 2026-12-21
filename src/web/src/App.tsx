@@ -8,7 +8,7 @@ type SessionMessage = {
   content: string;
   created_at?: string;
   is_user: boolean;
-  kind?: 'auto';
+  kind?: 'auto' | 'error';
 };
 
 const App: React.FC = () => {
@@ -35,13 +35,25 @@ const App: React.FC = () => {
     return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   };
 
+  /** Show a failure in the terminal, in place of any reply that never started. */
+  const showError = (error: unknown) => {
+    console.error(error);
+    const content = error instanceof Error ? error.message : String(error);
+    setMessages((prev) => [
+      ...prev.filter((msg) => msg.content),
+      { id: makeId(), content, is_user: false, kind: 'error' },
+    ]);
+  };
+
   const streamReader = async (
     reader: ReadableStreamDefaultReader<string>,
     onChunk: (chunk: string) => void
   ) => {
     let acc = '';
     while (true) {
-      const { value, done } = await reader.read();
+      const { value, done } = await reader.read().catch(() => {
+        throw new Error('The response was cut short. The yousim server log has the reason.');
+      });
       if (done) break;
       if (value) {
         acc += value;
@@ -103,23 +115,19 @@ const App: React.FC = () => {
         setMessages([]);
         setName('');
       }
-    } catch (error: any) {
-      console.error('Session error:', error);
+    } catch (error) {
+      showError(error);
     }
   };
 
   const loadMessages = async (sid?: string) => {
-    try {
-      const { messages: msgs } = await api.getSession(sid || sessionId || undefined);
-      setMessages(msgs);
-      if (!name && msgs.length > 0) {
-        const first = msgs[0];
-        if (first?.content?.startsWith('/locate ')) {
-          setName(first.content.slice(8));
-        }
+    const { messages: msgs } = await api.getSession(sid || sessionId || undefined);
+    setMessages(msgs);
+    if (!name && msgs.length > 0) {
+      const first = msgs[0];
+      if (first?.content?.startsWith('/locate ')) {
+        setName(first.content.slice(8));
       }
-    } catch (error) {
-      console.error('Load messages error:', error);
     }
   };
 
@@ -137,7 +145,7 @@ const App: React.FC = () => {
       setExtraSections([]);
       setClearAt(0);
     } catch (error) {
-      console.error('Reset error:', error);
+      showError(error);
     }
   };
 
@@ -232,20 +240,17 @@ const App: React.FC = () => {
         }
       } else if (!name) {
         const newName = trimmed;
-        setName(newName);
-        try {
-          await api.updateSessionMetadata(sessionId, { name: newName });
-        } catch (error) {
-          console.error('Metadata update failed:', error);
-        }
+        await api.updateSessionMetadata(sessionId, { name: newName });
         await manualStream(`/locate ${newName}`);
+        // Last, so a failed attempt leaves the name prompt up to try again.
+        setName(newName);
       } else {
         await manualStream(trimmed);
       }
 
       setCommand('');
-    } catch (error: any) {
-      console.error('Send error:', error);
+    } catch (error) {
+      showError(error);
     } finally {
       setSending(false);
       inputRef.current?.focus();
@@ -325,6 +330,13 @@ const App: React.FC = () => {
   const renderMessageBlocks = () => {
     const sliced = messages.slice(clearAt);
     return sliced.map((msg, index) => {
+      if (msg.kind === 'error') {
+        return (
+          <p className="terminal-line error" role="alert" key={msg.id}>
+            {msg.content}
+          </p>
+        );
+      }
       if (msg.kind === 'auto') {
         return (
           <div className="terminal-block" key={msg.id || `auto-${index}`}>

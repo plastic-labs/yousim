@@ -14,6 +14,7 @@
 import { describe, expect, test } from "bun:test";
 import { launchPty, ptyReason } from "./pty";
 import { fakeProviderEnv, startFakeProvider } from "./fake-provider";
+import { MAX_NAME_LENGTH } from "@yousim/core";
 
 const skip = ptyReason();
 if (skip) console.warn(`launch.test.ts: SKIPPED — ${skip}`);
@@ -142,6 +143,63 @@ describe.skipIf(!!skip)("the launch path", () => {
       }
     }
   });
+});
+
+/** Whole or refused: input is never truncated on its way to the model. */
+describe.skipIf(!!skip)("long and pasted input", () => {
+  test("a name over the limit is refused and the prompt asks again", async () => {
+    const pty = launchPty();
+    try {
+      await pty.expect(/Enter a name:/);
+      pty.send("x".repeat(MAX_NAME_LENGTH + 1));
+      await pty.expect(new RegExp(`too long: ${MAX_NAME_LENGTH + 1} characters`));
+      pty.send("ada");
+      await pty.expect(takenAsName("ada"));
+    } finally {
+      await pty.close();
+    }
+  });
+
+  test("every line of a pasted summary reaches the model", async () => {
+    const fake = startFakeProvider();
+    const pty = launchPty([], { YOUSIM_MODE: "chat", ...fakeProviderEnv(fake) });
+    try {
+      await pty.expect(/when done:/);
+      // One write, as a terminal delivers a paste. Line by line would pass
+      // against the version that dropped everything after the first.
+      pty.send("LINE-ONE\nLINE-TWO\nLINE-THREE\n");
+      await pty.expect(/Identity name:/);
+      pty.send("ada");
+      await pty.expect(/ada> /);
+      pty.send("hi");
+      await pty.expect(/ok\./);
+      expect(fake.calls[0]!.messages.slice(-1)[0]!.content).toContain("LINE-ONE\nLINE-TWO\nLINE-THREE");
+    } finally {
+      await pty.close();
+      fake.stop();
+    }
+  });
+
+  test("a pasted summary is measured as a whole, not line by line", async () => {
+    const pty = launchPty([], { YOUSIM_MODE: "chat" });
+    try {
+      await pty.expect(/Paste or type the identity summary/);
+      // Every line is well under the limit; together they are over it.
+      // Typed one at a time: pty-driver.py writes blockingly, so sending it all
+      // at once deadlocks against the terminal echo.
+      for (let i = 10; i < 43; i++) {
+        pty.send(`${i}`.padEnd(999, "y"));
+        await pty.expect(new RegExp(`${i}y{997}`));
+      }
+      pty.send("");
+      await pty.expect(/too long: 32999 characters/);
+      pty.send("a short summary");
+      pty.send("");
+      await pty.expect(/Identity name:/);
+    } finally {
+      await pty.close();
+    }
+  }, 20_000);
 });
 
 /**
