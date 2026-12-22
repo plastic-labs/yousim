@@ -24,7 +24,7 @@ test("in constructor and chat, an answer that starts with a command word is stil
   for (const line of ["model trains", "Model 3", "Session musician", "help me choose", "mode dark", "reset it all"]) {
     expect({ line, command: isCommand(line) }).toEqual({ line, command: false });
   }
-  for (const line of ["help", "mode chat", "model gpt-4o", "model meta-llama/llama-3.3-70b-instruct", "session 1e4ad4d4"]) {
+  for (const line of ["help", "mode chat", "model gpt-4o", "model llama3.1:8b", "model meta-llama/llama-3.3-70b-instruct", "session 1e4ad4d4"]) {
     expect({ line, command: isCommand(line) }).toEqual({ line, command: true });
   }
 });

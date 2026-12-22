@@ -80,7 +80,7 @@ export const modeIntro: Partial<Record<Mode, string>> = {
 /** What each command's argument has to look like to be one. */
 const ARGUMENT: Record<string, RegExp> = {
   mode: new RegExp(`^(${modes.join("|")})$`),
-  model: /\/|\d.*-|-.*\d/, // vendor/model, or gpt-4o
+  model: /[/:]|\d.*-|-.*\d/, // vendor/model, llama3.1:8b or gpt-4o
   session: /^[\da-f][\da-f-]{3,}$/i,
   sessions: /^[\da-f][\da-f-]{3,}$/i,
 };

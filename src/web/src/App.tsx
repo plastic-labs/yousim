@@ -142,7 +142,8 @@ const App: React.FC = () => {
     setLoaded(true);
     setMode(next);
     setIdentityId(next === 'chat' && summary ? source : null);
-    const note = summary ? `Identity summary:\n${summary}` : msgs.length ? '' : modeIntro[next];
+    const again = next === 'constructor' ? '\n(As of the last "done". Type it again to include anything since.)' : '';
+    const note = summary ? `Identity summary:\n${summary}${again}` : msgs.length ? '' : modeIntro[next];
     setMessages(note ? (next === 'chat' ? [info(note), ...msgs] : [...msgs, info(note)]) : msgs);
     // Unanswered name prompts leave empty sessions, which still need a name.
     setName(
