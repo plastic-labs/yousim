@@ -205,7 +205,7 @@ export function listCredentials(): { provider: string; connected_at: string; sto
   const store = readFileStore();
   return Object.entries(store).map(([provider, v]) => ({
     provider,
-    connected_at: v.connected_at ?? "",
+    connected_at: typeof v.connected_at === "string" ? v.connected_at : "",
     storage: v.key ? "file" : "keychain",
   }));
 }

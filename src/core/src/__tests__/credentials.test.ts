@@ -200,6 +200,12 @@ esac
   }
 });
 
+test("an entry with an unusable date still lists", () => {
+  isolate();
+  writeFileSync(credentialsPath(), '{"openrouter":{"key":"k","connected_at":5}}');
+  expect(listCredentials()).toEqual([{ provider: "openrouter", connected_at: "", storage: "file" }]);
+});
+
 test("the key itself is never included in a listing", () => {
   isolate();
   saveCredential("openrouter", "sk-or-secret");

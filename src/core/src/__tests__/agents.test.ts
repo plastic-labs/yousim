@@ -52,11 +52,12 @@ describe("provider failures", () => {
   });
 
   test("an empty reply is an error, not a blank turn", async () => {
-    fake.reply = "";
-    expect(await read(reply())).toEqual({
-      text: "",
-      error: "The model returned an empty reply. Try again.",
-    });
+    for (fake.reply of ["", " \n"]) {
+      expect(await read(reply())).toEqual({
+        text: fake.reply,
+        error: "The model returned an empty reply. Try again.",
+      });
+    }
   });
 
   test.each(["error", "drop"] as const)("a reply cut off by %s keeps what arrived", async (how) => {

@@ -46,7 +46,7 @@ async function* streamFromModel(
   let produced = false;
   try {
     for await (const chunk of stream.textStream) {
-      if (chunk) produced = true;
+      if (chunk.trim()) produced = true;
       yield chunk;
     }
   } catch (error) {

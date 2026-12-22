@@ -12,12 +12,20 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchPty, ptyReason } from "./pty";
 import { fakeProviderEnv, startFakeProvider } from "./fake-provider";
 import { MAX_NAME_LENGTH } from "@yousim/core";
+import { SqliteDatabase } from "@yousim/core/storage/driver";
 
 const skip = ptyReason();
 if (skip) console.warn(`launch.test.ts: SKIPPED — ${skip}`);
@@ -463,6 +471,93 @@ describe.skipIf(!!skip)("when something goes wrong mid-session", () => {
       expect(await pty.exited).toBe(1);
     } finally {
       await pty.close();
+    }
+  });
+
+  test("a failed reply does not end the constructor or lose the interview", async () => {
+    const fake = startFakeProvider();
+    const pty = launchPty([], { YOUSIM_MODE: "constructor", ...fakeProviderEnv(fake) });
+    const lastCall = () => fake.calls.slice(-1)[0]!.messages.map((m) => m.content).join("\n");
+    try {
+      fake.reply = "Q-ONE";
+      await pty.expect(/What name should this identity have\?/);
+      pty.send("ada");
+      await pty.expect(/Q-ONE[^]*constructor> /);
+
+      fake.reply = "";
+      pty.send("LOST-ANSWER");
+      await pty.expect(/empty reply[^]*constructor> /);
+      fake.reply = "Q-TWO";
+      pty.send("KEPT-ANSWER");
+      await pty.expect(/Q-TWO[^]*constructor> /);
+      expect(lastCall()).toContain("Q-ONE");
+      expect(lastCall()).not.toContain("LOST-ANSWER");
+
+      fake.status = 429;
+      pty.send("done");
+      await pty.expect(/Rate limited[^]*try again[^]*constructor> /);
+      fake.status = 200;
+      fake.reply = "THE-SUMMARY";
+      pty.send("done");
+      await pty.expect(/THE-SUMMARY[^]*Would you like to chat/);
+      expect(lastCall()).toContain("KEPT-ANSWER");
+
+      // And the chat that follows, whose summary exists nowhere else.
+      pty.send("yes");
+      await pty.expect(/ada> /);
+      fake.status = 429;
+      pty.send("hi");
+      await pty.expect(/Rate limited[^]*Rate limited[^]*ada> /);
+      fake.status = 200;
+      fake.reply = "HELLO";
+      pty.send("hi");
+      await pty.expect(/HELLO[^]*ada> /);
+      fake.reply = "";
+      pty.send("LOST-LINE");
+      await pty.expect(/empty reply[^]*empty reply[^]*ada> /);
+      fake.reply = "STILL-HERE";
+      pty.send("again");
+      await pty.expect(/STILL-HERE/);
+      expect(lastCall()).toContain("THE-SUMMARY");
+      expect(lastCall()).not.toContain("LOST-LINE");
+    } finally {
+      await pty.close();
+      fake.stop();
+    }
+  }, 30_000);
+
+  test("input ending during a reply is a normal exit", async () => {
+    const pty = launchPty();
+    try {
+      await pty.expect(/Enter a name:/);
+      pty.type("ada\n\x04"); // Ctrl-D before the reply has finished
+      expect(await pty.exited).toBe(0);
+      expect(pty.transcript()).not.toContain("readline was closed");
+    } finally {
+      await pty.close();
+    }
+  });
+
+  test("a `reset` that fails leaves the session saving", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "yousim-reset-"));
+    const db = join(dir, "y.db");
+    const pty = launchPty([], { YOUSIM_DB: db });
+    try {
+      await pty.expect(/Enter a name:/);
+      pty.send("ada");
+      await pty.expect(/No API key for provider/);
+      // Opening it again is refused, while the handle already open keeps working.
+      const other = new SqliteDatabase(db);
+      other.exec("PRAGMA user_version = 99;");
+      other.close();
+      pty.send("reset");
+      await pty.expect(/reset failed:/);
+      pty.send("hello");
+      await pty.expect(/No API key[^]*No API key/);
+      expect(pty.transcript()).not.toContain("not saved");
+    } finally {
+      await pty.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

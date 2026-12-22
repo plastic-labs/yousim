@@ -425,8 +425,9 @@ Consequences:
   failure mode most likely to be misread as "YouSim is broken".
 - `streamFromModel()` in `agents.ts` captures `onError` and throws once the
   stream ends, which is what makes a `catch` around an agent's stream real.
-  An empty reply counts as a failure there. Stopping early cancels the
-  provider call, so a caller that gives up must `break` or `return()`.
+  An empty reply counts as a failure there. Leaving
+  its loop early cancels the provider call, once the chunk it is waiting for
+  arrives.
 - The SDK retries a 429 or 5xx, then reports a wrapper with no status.
   `explainProviderError()` looks inside it (`lastError`).
 - Over HTTP a status can only say a call failed before the 200 is sent.

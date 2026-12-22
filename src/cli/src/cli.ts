@@ -492,8 +492,10 @@ async function runSimulator(rl: readline.Interface, resumeId?: string) {
         pendingSessionId = id;
       },
       resetSession: async () => {
+        // Opened first: if that fails, this session is still being saved.
+        const next = await Recorder.start("simulator", name);
         recorder?.close();
-        recorder = await Recorder.start("simulator", name);
+        recorder = next;
         // A new session the agents cannot see the old one from. Swapping the
         // recorder alone would keep replaying the previous conversation into
         // every prompt while writing to a file that claims to be fresh.
@@ -691,7 +693,9 @@ async function runConstructor(rl: readline.Interface): Promise<{ summary: string
   constructor.history.push({ role: "assistant", content: constructorResponse });
   constructorHistory.push({ role: "assistant", content: constructorResponse });
 
-  // Conversation loop
+  // Conversation loop. This interview is not saved anywhere, so a failed model
+  // call hands the prompt back instead of ending it.
+  let summaryText = "";
   while (true) {
     const input = await readInput(rl, constructorPrompt);
 
@@ -699,7 +703,17 @@ async function runConstructor(rl: readline.Interface): Promise<{ summary: string
 
     if (input === "done") {
       console.log(theme.info("\nGenerating identity summary..."));
-      break;
+      try {
+        summaryText = "";
+        for await (const chunk of new Summary({ history: constructorHistory }).stream(agentOptions)) {
+          process.stdout.write(theme.info(chunk));
+          summaryText += chunk;
+        }
+        break;
+      } catch (error: any) {
+        console.error(`\nError: ${error.message}\nType "done" to try again.`);
+        continue;
+      }
     }
 
     constructor.history.push({ role: "user", content: input });
@@ -707,9 +721,17 @@ async function runConstructor(rl: readline.Interface): Promise<{ summary: string
 
     constructorResponse = "";
     console.log(`\n${theme.constructor("CONSTRUCTOR:")}`);
-    for await (const chunk of constructor.stream(agentOptions)) {
-      process.stdout.write(theme.constructor(chunk));
-      constructorResponse += chunk;
+    try {
+      for await (const chunk of constructor.stream(agentOptions)) {
+        process.stdout.write(theme.constructor(chunk));
+        constructorResponse += chunk;
+      }
+    } catch (error: any) {
+      console.error(`\nError: ${error.message}`);
+      // Unanswered, so it can be typed again.
+      constructor.history.pop();
+      constructorHistory.pop();
+      continue;
     }
     process.stdout.write("\n\n");
 
@@ -717,13 +739,6 @@ async function runConstructor(rl: readline.Interface): Promise<{ summary: string
     constructorHistory.push({ role: "assistant", content: constructorResponse });
   }
 
-  // Generate summary
-  const summaryAgent = new Summary({ history: constructorHistory });
-  let summaryText = "";
-  for await (const chunk of summaryAgent.stream(agentOptions)) {
-    process.stdout.write(theme.info(chunk));
-    summaryText += chunk;
-  }
   process.stdout.write("\n\n");
 
   console.log(theme.info("Identity summary generated."));
@@ -772,18 +787,30 @@ async function runChat(rl: readline.Interface, summary?: string, identityName?: 
 
   console.log(theme.info("\nInitializing identity (this may take a moment)..."));
 
-  const firstInput = await readInput(rl, theme.identity(`${name}> `));
-  if (firstInput === "exit") return;
-
-  const identity = new Identity(activeSummary, firstInput);
-  await identity.initialize(agentOptions);
-
-  // Stream first response
+  // As in the constructor: the summary exists only here, so a failed model call
+  // asks again rather than ending the chat.
+  let identity: Identity;
+  let firstInput: string;
   let responseText = "";
-  console.log(`\n${theme.identity(`${name}:`)}`);
-  for await (const chunk of identity.stream(agentOptions)) {
-    process.stdout.write(theme.identity(chunk));
-    responseText += chunk;
+  while (true) {
+    firstInput = await readInput(rl, theme.identity(`${name}> `));
+    if (firstInput === "exit") return;
+
+    identity = new Identity(activeSummary, firstInput);
+    responseText = "";
+    try {
+      await identity.initialize(agentOptions);
+
+      // Stream first response
+      console.log(`\n${theme.identity(`${name}:`)}`);
+      for await (const chunk of identity.stream(agentOptions)) {
+        process.stdout.write(theme.identity(chunk));
+        responseText += chunk;
+      }
+      break;
+    } catch (error: any) {
+      console.error(`\nError: ${error.message}`);
+    }
   }
   process.stdout.write("\n\n");
 
@@ -801,9 +828,14 @@ async function runChat(rl: readline.Interface, summary?: string, identityName?: 
     identity.userInput = input;
     responseText = "";
     console.log(`\n${theme.identity(`${name}:`)}`);
-    for await (const chunk of identity.stream(agentOptions)) {
-      process.stdout.write(theme.identity(chunk));
-      responseText += chunk;
+    try {
+      for await (const chunk of identity.stream(agentOptions)) {
+        process.stdout.write(theme.identity(chunk));
+        responseText += chunk;
+      }
+    } catch (error: any) {
+      console.error(`\nError: ${error.message}`);
+      continue;
     }
     process.stdout.write("\n\n");
 
@@ -886,6 +918,7 @@ async function openSession(rl: readline.Interface, full: string): Promise<void> 
   s2.close();
   if (!summary) {
     console.error("That session has no summary to chat with yet.");
+    process.exitCode = 1;
     return;
   }
   await runChat(rl, summary.content, session?.metadata?.name);
@@ -939,15 +972,22 @@ async function sessionLoop(
     pendingMode = null;
     pendingSessionId = null;
 
-    if (resumeId) {
-      await openSession(rl, resumeId);
-    } else if (mode === "constructor") {
-      const result = await runConstructor(rl);
-      if (result) await runChat(rl, result.summary, result.name);
-    } else if (mode === "chat") {
-      await runChat(rl);
-    } else {
-      await runSimulator(rl);
+    try {
+      if (resumeId) {
+        await openSession(rl, resumeId);
+      } else if (mode === "constructor") {
+        const result = await runConstructor(rl);
+        if (result) await runChat(rl, result.summary, result.name);
+      } else if (mode === "chat") {
+        await runChat(rl);
+      } else {
+        await runSimulator(rl);
+      }
+    } catch (error: any) {
+      // Input ended while a reply was streaming. That is a way to leave, not a
+      // failure, the same as when it ends at an idle prompt.
+      if (error?.code === "ERR_USE_AFTER_CLOSE") return;
+      throw error;
     }
 
     // A session switch wins over a mode switch: the session carries its own

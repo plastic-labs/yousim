@@ -20,6 +20,7 @@ function yousim(args: string[], env: Record<string, string> = {}) {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
+    timeout: 20_000, // a prompt that never sees its input end would hang the run
   });
   return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
 }

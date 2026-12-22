@@ -16,6 +16,7 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   rmSync,
   readdirSync,
@@ -68,14 +69,14 @@ function run(cmd: string[], cwd: string, env = process.env) {
 export function newestSource(): number {
   const skip = new Set(["node_modules", "dist", "__tests__", ...COPIED.map((n) => join(LAUNCHER, n))]);
   const newest = (path: string): number => {
-    const stat = statSync(path);
+    const stat = lstatSync(path); // not followed: an editor may leave a dangling link
     if (!stat.isDirectory()) return stat.mtimeMs;
     const inside = readdirSync(path)
       .filter((name) => !skip.has(name) && !skip.has(join(path, name)))
       .map((name) => newest(join(path, name)));
     return Math.max(stat.mtimeMs, ...inside);
   };
-  const roots = ["src", "scripts", "README.md", "LICENSE", "package.json", "bun.lock"];
+  const roots = ["src", "scripts", "README.md", "LICENSE", "package.json", "tsconfig.json", "bun.lock"];
   return Math.max(...roots.map((name) => newest(join(REPO_ROOT, name))));
 }
 
