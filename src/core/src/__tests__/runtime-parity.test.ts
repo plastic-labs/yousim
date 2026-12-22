@@ -136,7 +136,9 @@ describe("the SQLite driver is chosen by the runtime, not by the code", () => {
     // The in-process half. `bun test` is Bun, so the import at the top of this
     // file must have taken the "bun" branch.
     expect(SQLITE_DRIVER).toBe("bun:sqlite");
-    expect(new SqliteStorage(join(scratch, "label.db")).driver).toBe("bun:sqlite");
+    const store = new SqliteStorage(join(scratch, "label.db"));
+    expect(store.driver).toBe("bun:sqlite");
+    store.close();
   });
 
   test.skipIf(!node)("the same specifier gives Bun bun:sqlite and Node node:sqlite", () => {

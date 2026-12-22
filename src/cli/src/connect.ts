@@ -5,6 +5,7 @@ import {
   forgetCredential,
   listCredentials,
   credentialsPath,
+  describeCredentialsFile,
 } from "@yousim/core";
 import * as readline from "readline";
 import { spawn } from "node:child_process";
@@ -32,7 +33,7 @@ const PROVIDER = "openrouter";
 function describeStorage(where: "keychain" | "file"): string {
   return where === "keychain"
     ? "Key stored in the system keychain."
-    : `Key stored in ${credentialsPath()} (0600).`;
+    : `Key stored in ${describeCredentialsFile()}.`;
 }
 
 async function openBrowser(url: string): Promise<boolean> {

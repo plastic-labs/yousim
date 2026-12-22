@@ -38,17 +38,24 @@ async function* streamFromModel(
     captured = error;
   };
 
+  const abort = new AbortController();
+  streamConfig.abortSignal = abort.signal;
+
   const stream = await streamText(streamConfig);
 
   let produced = false;
   try {
     for await (const chunk of stream.textStream) {
-      produced = true;
+      if (chunk) produced = true;
       yield chunk;
     }
   } catch (error) {
     // A dropped connection throws here instead of reaching onError.
     captured ??= error;
+  } finally {
+    // A caller that stops reading early would otherwise leave the provider
+    // generating, and billing, a reply nobody sees. No effect once finished.
+    abort.abort();
   }
 
   if (captured && !produced) {
@@ -60,6 +67,11 @@ async function* streamFromModel(
       `The response was cut short. ${explainProviderError(captured)}`,
       captured
     );
+  }
+  // An empty turn is worse than an error: it is saved, and some providers
+  // reject every later request that contains it.
+  if (!produced) {
+    throw new SimulationError("The model returned an empty reply. Try again.");
   }
 }
 

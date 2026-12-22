@@ -36,9 +36,12 @@ export interface FakeProvider {
   status: number;
   /**
    * Send `reply`, then a provider error in place of the normal ending, or drop
-   * the connection. Dropping it stops this server for good.
+   * the connection, or repeat `reply` without ever ending. Dropping it stops this
+   * server for good.
    */
-  failMidway: false | "error" | "drop";
+  failMidway: false | "error" | "drop" | "endless";
+  /** Endless replies the caller hung up on. */
+  hangups: number;
   stop(): void;
 }
 
@@ -55,7 +58,13 @@ const frame = (delta: Record<string, unknown>, finish: string | null) =>
 export function startFakeProvider(): FakeProvider {
   const calls: RecordedCall[] = [];
 
-  const state = { reply: "ok.", status: 200, failMidway: false as FakeProvider["failMidway"] };
+  const state = {
+    calls,
+    reply: "ok.",
+    status: 200,
+    failMidway: false as FakeProvider["failMidway"],
+    hangups: 0,
+  };
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -69,7 +78,11 @@ export function startFakeProvider(): FakeProvider {
       }
       calls.push(body);
       if (state.status !== 200) {
-        return Response.json({ error: { message: "refused" } }, { status: state.status });
+        // The SDK retries 429 and 5xx; without the header it waits seconds first.
+        return Response.json(
+          { error: { message: "refused" } },
+          { status: state.status, headers: { "retry-after-ms": "1" } }
+        );
       }
 
       // Streamed rather than returned whole: `streamText` is what the agents
@@ -84,6 +97,22 @@ export function startFakeProvider(): FakeProvider {
           },
         });
         return new Response(partial, { headers: { "content-type": "text/event-stream" } });
+      }
+
+      if (state.failMidway === "endless") {
+        let timer: ReturnType<typeof setInterval>;
+        const endless = new ReadableStream({
+          start(controller) {
+            const send = () => controller.enqueue(frame({ content: state.reply }, null));
+            send();
+            timer = setInterval(send, 50);
+          },
+          cancel() {
+            clearInterval(timer);
+            state.hangups++;
+          },
+        });
+        return new Response(endless, { headers: { "content-type": "text/event-stream" } });
       }
 
       const body_ =
@@ -102,29 +131,10 @@ export function startFakeProvider(): FakeProvider {
     },
   });
 
-  return {
+  return Object.assign(state, {
     url: `http://127.0.0.1:${server.port}/v1`,
-    calls,
-    get reply() {
-      return state.reply;
-    },
-    set reply(v: string) {
-      state.reply = v;
-    },
-    get status() {
-      return state.status;
-    },
-    set status(v: number) {
-      state.status = v;
-    },
-    get failMidway() {
-      return state.failMidway;
-    },
-    set failMidway(v) {
-      state.failMidway = v;
-    },
-    stop: () => server.stop(true),
-  };
+    stop: () => void server.stop(true),
+  });
 }
 
 /** Env that points a child at the fake instead of a real provider. */

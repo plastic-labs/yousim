@@ -24,6 +24,11 @@ export function credentialsPath(): string {
   return path.join(configHome(), "credentials.json");
 }
 
+/** The path as shown to the user. Windows has no file modes, so none is claimed. */
+export function describeCredentialsFile(): string {
+  return process.platform === "win32" ? credentialsPath() : `${credentialsPath()} (0600)`;
+}
+
 type Store = Record<string, { key: string; connected_at: string }>;
 
 // ─── Keychain (macOS) ──────────────────────────────────────────────────────
@@ -117,7 +122,11 @@ export function credentialBackend(): "keychain" | "file" {
 
 function readFileStore(): Store {
   try {
-    return JSON.parse(fs.readFileSync(credentialsPath(), "utf8")) as Store;
+    const parsed = JSON.parse(fs.readFileSync(credentialsPath(), "utf8")) as Store;
+    // Valid JSON can still be null, or hold entries that are not credentials.
+    return Object.fromEntries(
+      Object.entries(parsed).filter(([, entry]) => typeof entry?.key === "string")
+    );
   } catch {
     return {};
   }
@@ -127,9 +136,10 @@ function writeFileStore(store: Store) {
   const dir = configHome();
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const p = credentialsPath();
-  // Write with the mode set, then chmod, so it is never briefly world-readable.
+  // `mode` only applies to a new file, so an existing one is tightened before
+  // the key goes in: it is never briefly world-readable.
+  if (fs.existsSync(p)) fs.chmodSync(p, 0o600);
   fs.writeFileSync(p, JSON.stringify(store, null, 2), { mode: 0o600 });
-  fs.chmodSync(p, 0o600);
 }
 
 // ─── Public API ────────────────────────────────────────────────────────────
@@ -155,10 +165,9 @@ export function saveCredential(provider: string, key: string): "keychain" | "fil
  */
 export function loadCredential(provider: string, envVar?: string): string | undefined {
   if (envVar && process.env[envVar]) return process.env[envVar];
-  const fromKeychain = keychainGet(provider);
-  if (fromKeychain) return fromKeychain;
-  const stored = readFileStore()[provider]?.key;
-  return stored || undefined;
+  // A key in the file is there because the keychain refused the latest save, so
+  // whatever the keychain still holds is older. A keychain save blanks this.
+  return readFileStore()[provider]?.key || keychainGet(provider);
 }
 
 export function forgetCredential(provider: string) {
@@ -196,7 +205,7 @@ export function listCredentials(): { provider: string; connected_at: string; sto
   const store = readFileStore();
   return Object.entries(store).map(([provider, v]) => ({
     provider,
-    connected_at: v.connected_at,
+    connected_at: v.connected_at ?? "",
     storage: v.key ? "file" : "keychain",
   }));
 }

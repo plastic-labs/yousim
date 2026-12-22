@@ -1,9 +1,8 @@
 import { expect, test, afterEach } from "bun:test";
-import { rmSync, mkdtempSync } from "node:fs";
+import { rmSync, mkdtempSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { SqliteStorage, resolveDbPath, SCHEMA_VERSION } from "../storage/sqlite";
-import { MemoryStorage } from "../storage/memory";
 // The binding the runtime selected, not `bun:sqlite` by name. These tests
 // inspect files that SqliteStorage wrote, so they have to read them with the
 // same binding it used — otherwise this file quietly asserts that bun:sqlite
@@ -37,7 +36,7 @@ test("resolveDbPath precedence: explicit > YOUSIM_DB > XDG_DATA_HOME > home", ()
     expect(resolveDbPath()).toContain(".yousim");
 
     process.env.XDG_DATA_HOME = "/xdg";
-    expect(resolveDbPath()).toBe("/xdg/yousim/yousim.db");
+    expect(resolveDbPath()).toBe(join("/xdg", "yousim", "yousim.db"));
 
     process.env.YOUSIM_DB = "/env/db.sqlite";
     expect(resolveDbPath()).toBe("/env/db.sqlite");
@@ -74,8 +73,7 @@ test("a session survives closing and reopening the database", async () => {
 });
 
 test("creates its parent directory on first run", async () => {
-  const p = join(mkdtempSync(join(tmpdir(), "yousim-test-")), "nested", "deep", "yousim.db");
-  dirs.push(p.split("/nested")[0]);
+  const p = tmpDb(join("nested", "deep", "yousim.db"));
   const s = new SqliteStorage(p);
   expect(s.path).toBe(p);
   await s.upsertUser("local", "local");
@@ -86,7 +84,9 @@ test("records its schema version", () => {
   const p = tmpDb();
   new SqliteStorage(p).close();
   const d = new SqliteDatabase(p);
-  expect((d.prepare("PRAGMA user_version").get() as any).user_version).toBe(SCHEMA_VERSION);
+  const version = d.prepare("PRAGMA user_version");
+  expect((version.get() as any).user_version).toBe(SCHEMA_VERSION);
+  version.finalize?.();
   d.close();
 });
 
@@ -114,42 +114,26 @@ test("opening an existing database twice does not duplicate or wipe rows", async
   b.close();
 });
 
-test("sessions are scoped by user", async () => {
+test("close() lets go of the file, even after a failed open", async () => {
   const p = tmpDb();
   const s = new SqliteStorage(p);
-  await s.upsertUser("a", "a");
-  await s.upsertUser("b", "b");
-  const sa = await s.createSession("a", {});
-  await s.insertMessage(sa.id, "a", "secret", true);
+  const session = await s.createSession("local", {});
+  await s.insertMessage(session.id, "local", "one", true);
 
-  expect(await s.getSessions("b")).toHaveLength(0);
-  expect(await s.getMessages(sa.id, "b")).toHaveLength(0);
-  expect(await s.getSession(sa.id, "b")).toBeNull();
-  s.close();
-});
+  // Reaching for the private handle: `close(true)` is how bun:sqlite reports a
+  // statement that would keep the file open, and only Windows shows it otherwise.
+  const strictly = (store: SqliteStorage) => {
+    const db = (store as any).db;
+    const close = db.close.bind(db);
+    db.close = () => close(true);
+    return store;
+  };
+  strictly(s).close();
+  renameSync(p, `${p}.moved`); // refused on Windows while the file is open
 
-test("a user cannot write into another user's session", async () => {
-  // Ownership was checked as session_id alone, so this insert was ACCEPTED:
-  // the row landed in Alice's session attributed to Bob, invisible to Alice
-  // and visible to Bob. Not reachable through the single-user local API, but
-  // the Storage contract is what a multi-user consumer implements against.
-  //
-  // This test exists because the fix was silently lost once already — a
-  // history rewrite reset the working tree over the uncommitted edit.
-  for (const store of [new MemoryStorage(), new SqliteStorage(tmpDb())]) {
-    await store.upsertUser("alice", "a");
-    await store.upsertUser("bob", "b");
-    const session = await store.createSession("alice", {});
-
-    await expect(store.insertMessage(session.id, "bob", "injected", true)).rejects.toThrow(
-      /does not belong to user/
-    );
-    await expect(store.insertSummary(session.id, "bob", "injected")).rejects.toThrow(
-      /does not belong to user/
-    );
-
-    // The owner is unaffected.
-    expect(await store.insertMessage(session.id, "alice", "legit", true)).toBeTruthy();
-    expect(await store.getMessages(session.id, "alice")).toHaveLength(1);
-  }
+  const newer = new SqliteDatabase(p);
+  newer.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1};`);
+  newer.close();
+  expect(() => new SqliteStorage(p)).toThrow(/schema v/);
+  renameSync(p, `${p}.newer`);
 });

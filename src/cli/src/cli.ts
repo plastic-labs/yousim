@@ -82,11 +82,18 @@ const theme = {
 // Shared readline + utilities
 
 function createRl() {
-  return readline.createInterface({
+  const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout,
     terminal: true,
   });
+  // A raw terminal delivers Ctrl-C to readline, not as a signal. By default that
+  // only closes the prompt, so a reply still streaming kept the process alive.
+  rl.on("SIGINT", () => {
+    rl.close();
+    process.exit(0);
+  });
+  return rl;
 }
 
 function readLine(rl: readline.Interface, prompt: string): Promise<string> {
@@ -339,8 +346,9 @@ function baseCommands(deps: CommandDeps): MetaCommand[] {
           return { output: "nothing to export yet — name an identity first." };
         }
         const msgs = await r.history();
-        const name = r.session.metadata?.name || r.session.id.slice(0, 8);
-        const file = `yousim-${String(name).replace(/[^\w.-]+/g, "-").slice(0, 40)}.txt`;
+        const name = String(r.session.metadata?.name ?? "").replace(/[^\w.-]+/g, "-").slice(0, 40);
+        // The id keeps two sessions with one name from overwriting each other.
+        const file = `yousim-${name}-${r.session.id.slice(0, 8)}.txt`;
         const body = msgs
           .map((m) => `${m.role === "user" ? ">" : ""} ${m.content}`.trim())
           .join("\n\n");
@@ -498,7 +506,14 @@ async function runSimulator(rl: readline.Interface, resumeId?: string) {
 
   /** Run one meta-command. True means "leave the current loop". */
   const runMeta = async (cmd: string, args: string[]) => {
-    const result = await registry.get(cmd)!.run(args);
+    let result;
+    try {
+      result = await registry.get(cmd)!.run(args);
+    } catch (error: any) {
+      // A folder that can't be written to must not end the conversation.
+      console.error(theme.info(`  ${cmd} failed: ${error.message}`));
+      return false;
+    }
     if (result.clear) console.clear();
     if (result.output) console.log(result.output);
     return result.exit === true;
@@ -892,6 +907,7 @@ export async function resumeSession(idOrPrefix?: string) {
     const full = await expandSessionId(id);
     if (!full) {
       console.error(`No session matching "${id}". Try: yousim sessions`);
+      process.exitCode = 1;
       return;
     }
 
@@ -984,9 +1000,10 @@ export async function runCli(requestedMode?: Mode) {
     await sessionLoop(rl, { mode });
   } catch (error: any) {
     console.error("Error:", error.message);
+    process.exitCode = 1;
   } finally {
     rl.close();
-    process.exit(0);
+    process.exit();
   }
 }
 

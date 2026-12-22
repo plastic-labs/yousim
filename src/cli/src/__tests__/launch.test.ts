@@ -12,7 +12,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchPty, ptyReason } from "./pty";
@@ -430,6 +430,91 @@ describe.skipIf(!!skip)("switching mode and session", () => {
     } finally {
       await pty.close();
       fake.stop();
+    }
+  });
+});
+
+describe.skipIf(!!skip)("when something goes wrong mid-session", () => {
+  test("Ctrl-C during a reply exits at once and stops the model", async () => {
+    const fake = startFakeProvider();
+    fake.reply = "HEARD";
+    fake.failMidway = "endless";
+    const pty = launchPty([], fakeProviderEnv(fake));
+    try {
+      await pty.expect(/Enter a name:/);
+      pty.send("ada");
+      await pty.expect(/HEARD/);
+      pty.type("\x03");
+      expect(await Promise.race([pty.exited, Bun.sleep(5_000).then(() => "still running")])).toBe(0);
+      for (let i = 0; i < 50 && !fake.hangups; i++) await Bun.sleep(20);
+      expect(fake.hangups).toBe(1);
+    } finally {
+      await pty.close();
+      fake.stop();
+    }
+  }, 30_000);
+
+  test("a mode that fails to start exits non-zero", async () => {
+    const pty = launchPty([], { YOUSIM_MODE: "constructor" });
+    try {
+      await pty.expect(/What name should this identity have\?/);
+      pty.send("ada");
+      await pty.expect(/Error: No API key/);
+      expect(await pty.exited).toBe(1);
+    } finally {
+      await pty.close();
+    }
+  });
+
+  test("`export` writes one file per session, and failing to is not fatal", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "yousim-export-"));
+    const pty = launchPty([], {}, cwd);
+    try {
+      await pty.expect(/Enter a name:/);
+      pty.send("ada/../x");
+      await pty.expect(/No API key for provider/);
+      pty.send("export");
+      await pty.expect(/Wrote 1 messages to/);
+      const [first] = readdirSync(cwd);
+      expect(first).toMatch(/^yousim-ada-..-x-[0-9a-f]{8}\.txt$/);
+      expect(readFileSync(join(cwd, first!), "utf8")).toBe("> /locate ada/../x\n");
+
+      pty.send("reset");
+      await pty.expect(/New session\./);
+      pty.send("export");
+      await pty.expect(/Wrote 0 messages to/);
+      expect(readdirSync(cwd)).toHaveLength(2);
+
+      pty.send("reset");
+      await pty.expect(/New session\.[^]*New session\./);
+      chmodSync(cwd, 0o555);
+      pty.send("export");
+      await pty.expect(/export failed: EACCES/);
+      pty.send("mode");
+      await pty.expect(/current mode: simulator/);
+    } finally {
+      await pty.close();
+      chmodSync(cwd, 0o755);
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("`clear` clears the screen and keeps the session", async () => {
+    const pty = launchPty();
+    try {
+      await pty.expect(/Enter a name:/);
+      pty.send("ada");
+      await pty.expect(/No API key for provider/);
+      // Not in the transcript, which has the escapes taken out.
+      const cleared = () => /\x1b\[[23]J/.test(pty.raw());
+      expect(cleared()).toBe(false);
+      pty.send("clear");
+      for (let i = 0; i < 100 && !cleared(); i++) await Bun.sleep(20);
+      expect(cleared()).toBe(true);
+      pty.send("mode");
+      await pty.expect(/current mode: simulator/);
+    } finally {
+      await pty.close();
     }
   });
 });

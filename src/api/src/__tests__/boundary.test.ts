@@ -56,8 +56,6 @@ function removeTemp(dir: string) {
 afterAll(() => {
   // This process holds the database too, through the API's own handle.
   closeStorage();
-  // bun:sqlite keeps the file open until its statements are collected.
-  Bun.gc(true);
   removeTemp(dbHome);
   for (const [k, v] of Object.entries(savedEnv)) {
     v === undefined ? delete process.env[k] : (process.env[k] = v);
@@ -488,6 +486,25 @@ describe("model calls", () => {
       const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
       await expect(readReply(reader, (chunk) => shown.push(chunk))).rejects.toThrow(reason);
       expect(shown.join("")).toBe("PARTIAL");
+    });
+  }, 30_000);
+
+  test("closing the page mid-reply stops the model", async () => {
+    await withAccount(async (base, fake) => {
+      const { session_id } = (await (await fetch(`${base}/reset`, { method: "POST" })).json()) as {
+        session_id: string;
+      };
+      fake.failMidway = "endless";
+      const page = new AbortController();
+      const res = await fetch(`${base}/manual`, {
+        ...json({ session_id, command: "/locate ada" }),
+        signal: page.signal,
+      });
+      await res.body!.getReader().read();
+      page.abort();
+      for (let i = 0; i < 100 && !fake.hangups; i++) await Bun.sleep(20);
+      expect(fake.hangups).toBe(1);
+      expect((await fetch(`${base}/sessions`)).ok).toBe(true); // and the server is unharmed
     });
   }, 30_000);
 

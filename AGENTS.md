@@ -372,6 +372,9 @@ never lands in argv. `-i` tokenizes what it reads and round-trips neither `"`
 nor `\`, silently truncating instead of failing — so a key containing either
 falls back to the argv form rather than being stored wrong.
 
+On load, a key in the file wins over the keychain. It is only there because the
+keychain refused the latest save, so what the keychain still holds is older.
+
 `connectedProvider()` lives here rather than in the CLI so that `yousim config`
 reports the same provider the CLI actually uses. Two copies of that rule is how
 config output starts lying.
@@ -390,6 +393,14 @@ has exactly one implementation — the CLI has SQLite, a browser UI would have
 IndexedDB, a hosted consumer has its own backend — and they never substitute
 for each other at runtime. So resist generalizing it further; it is already as
 abstract as it needs to be.
+
+`storage-conformance.test.ts` runs one suite against both. A new rule for
+storage goes there, not in a test of one implementation.
+
+In `SqliteStorage`, prepare statements with `this.prepare()`, never
+`this.db.prepare()`. `bun:sqlite` keeps the file open while any statement is
+alive, even after `close()`. Nothing shows on macOS or Linux; on Windows the
+file cannot be moved or deleted.
 
 Every method takes a `userId` and filters on it, even though there is only ever
 one owner locally. Keep that: it is what lets a downstream consumer implement
@@ -414,6 +425,10 @@ Consequences:
   failure mode most likely to be misread as "YouSim is broken".
 - `streamFromModel()` in `agents.ts` captures `onError` and throws once the
   stream ends, which is what makes a `catch` around an agent's stream real.
+  An empty reply counts as a failure there. Stopping early cancels the
+  provider call, so a caller that gives up must `break` or `return()`.
+- The SDK retries a 429 or 5xx, then reports a wrapper with no status.
+  `explainProviderError()` looks inside it (`lastError`).
 - Over HTTP a status can only say a call failed before the 200 is sent.
   `streamReply()` in `src/api` therefore waits for the first chunk before
   responding. A later failure is written into the text after an ASCII record
@@ -538,8 +553,10 @@ Check the Windows job.
 - it counts `*.test.ts` on disk and fails if Bun discovered fewer, which is the
   bug the old root `test` script had — it only ran `@yousim/core`
 - it enforces per-module line-coverage floors (config, credentials, pkce,
-  storage) read from lcov. Deliberately not a repo-wide number: `agents.ts` is
-  380 lines of prompt text a percentage says nothing useful about.
+  storage, agents, errors) read from lcov. Deliberately not a repo-wide number.
+
+The packaged-artifact tests rebuild the tarball when any source is newer than
+it, so they never pass against an old build.
 
 Suites, and what each is actually for:
 
@@ -549,10 +566,14 @@ Suites, and what each is actually for:
 | `core/__tests__/config.test.ts` | config precedence and the cwd-`.env` guard |
 | `core/__tests__/credentials.test.ts` | key storage, 0600, keychain isolation |
 | `core/__tests__/pkce.test.ts` | the OAuth exchange, including its error paths |
-| `core/__tests__/storage.test.ts` | schema, path resolution, per-user scoping |
+| `core/__tests__/storage.test.ts` | schema, path resolution, letting go of the file |
+| `core/__tests__/storage-conformance.test.ts` | both stores behave the same, including per-user scoping |
+| `core/__tests__/agents.test.ts` | provider failures, and the exact prompts, by hash |
 | `core/__tests__/runtime-parity.test.ts` | Node and Bun really resolve different SQLite bindings, and a database written by one opens in the other |
 | `core/__tests__/no-live-calls.test.ts` | the suite needs no account |
 | `api/__tests__/boundary.test.ts` | loopback bind, CORS, malformed bodies, no path leaks |
+| `cli/__tests__/launch.test.ts` | the interactive CLI, through a real terminal (skipped on Windows) |
+| `launcher/__tests__/cli.test.ts` | exit codes, stdout and stderr, no key in `config` output |
 | `launcher/__tests__/packaged.test.ts` | what `npm pack` actually ships |
 | `launcher/__tests__/hostile-dir.test.ts` | the published command, launched from a malicious cwd |
 

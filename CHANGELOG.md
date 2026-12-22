@@ -111,6 +111,22 @@ Package version `0.1.0`. Contract version `0.1.0`.
   declare a length with a 411.
 - **`GET /user` is removed.** It wrote to the database, and nothing needed it.
 - The session id is sanitized before it is used in an export's filename.
+- **Rate limits and provider outages are explained.** Both showed "Failed after 3
+  attempts" instead of what to do.
+- **An empty reply is reported as an error** instead of being saved as a blank turn.
+- **Stopping a reply stops the model.** Ctrl-C in the CLI, or closing the page,
+  left the provider generating a reply nobody would see.
+- **A failed command no longer ends the conversation**, such as `export` in a
+  folder that can't be written to.
+- **Exports of two sessions with the same name no longer overwrite each other.**
+  The filename now includes the start of the session id.
+- `yousim` exits with 1 when a session fails to start, and so does
+  `yousim resume` with an unknown id. Both exited with 0.
+- **A new key is used even if the keychain refused it.** The key was saved to the
+  file, but the older one still in the keychain was loaded.
+- A `credentials.json` that is valid JSON but not credentials no longer crashes.
+- The latest summary is the latest even when two were saved in the same millisecond.
+- The database file is released on close under Bun, so Windows can move or delete it.
 - Unknown CLI flags are rejected rather than ignored.
 - The local server binds `127.0.0.1` rather than Bun's wildcard default, and
   CORS is scoped to local origins instead of reflecting any `Origin` back with

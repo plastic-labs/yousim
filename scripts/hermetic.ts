@@ -34,11 +34,10 @@ export const REPO_ROOT = join(import.meta.dir, "..");
  * Per-module line-coverage floors.
  *
  * Deliberately not a repo-wide number. A single global threshold is a number
- * you satisfy by testing whatever is easiest, and `agents.ts` is 380 lines of
- * prompt text that a percentage cannot say anything useful about. These four
- * are the modules where a regression is a security regression: where the
- * config comes from, where the key is stored, how the OAuth exchange is
- * proved, and what is written to disk.
+ * you satisfy by testing whatever is easiest. These are the modules where a
+ * regression is a security or data-loss regression: where the config comes
+ * from, where the key is stored, how the OAuth exchange is proved, what is
+ * written to disk, and how a failed model call is handled.
  *
  * These are floors at the level already achieved, not aspirations. Raise them
  * when coverage improves. Lowering one is a decision that belongs in a commit
@@ -50,10 +49,14 @@ const COVERAGE_FLOORS: Record<string, number> = {
   // so a floor meant for core's config resolver could silently be checked
   // against a different file entirely.
   "src/core/src/config.ts": 95,
-  "src/core/src/credentials.ts": 55,
+  "src/core/src/credentials.ts": 60,
   "src/core/src/pkce.ts": 85,
-  "src/core/src/storage/sqlite.ts": 80,
-  "src/core/src/storage/memory.ts": 50,
+  "src/core/src/storage/sqlite.ts": 95,
+  "src/core/src/storage/memory.ts": 95,
+  // Not for the prompt text, which agents.test.ts pins by hash: for the path
+  // every model call takes, and what the user is told when one fails.
+  "src/core/src/agents.ts": 95,
+  "src/core/src/errors.ts": 95,
 };
 
 /**

@@ -20,7 +20,9 @@ export class SimulationError extends Error {
 
 /** Map a provider error to an actionable message. */
 export function explainProviderError(err: unknown): string {
-  const e = err as { statusCode?: number; message?: string; responseBody?: string };
+  // After its retries the SDK throws a wrapper with no status of its own.
+  const last = (err as { lastError?: unknown })?.lastError ?? err;
+  const e = last as { statusCode?: number; message?: string; responseBody?: string };
   const status = e?.statusCode;
   const body = `${e?.message ?? ""} ${e?.responseBody ?? ""}`;
 
