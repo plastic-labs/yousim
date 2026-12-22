@@ -19,7 +19,7 @@ import { mkdtempSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir, homedir, networkInterfaces } from "node:os";
 import { closeStorage, createApp } from "../index";
-import { MAX_INPUT_LENGTH, MAX_NAME_LENGTH } from "@yousim/core";
+import { MAX_INPUT_LENGTH, MAX_NAME_LENGTH, resolveProvider } from "@yousim/core";
 import { MemoryStorage } from "@yousim/core/storage";
 import type { Storage } from "@yousim/core/storage";
 import { REPO_ROOT } from "../../../../scripts/hermetic";
@@ -390,6 +390,33 @@ describe("model calls", () => {
     });
   }, 30_000);
 
+  test("createApp() alone does not pick up the connected account", async () => {
+    // A downstream consumer reusing the routes would bill whoever is connected
+    // on its host. Only startServer(), the local entry point, may wire it.
+    const credentials = join(dbHome, "credentials.json");
+    writeFileSync(credentials, JSON.stringify({ openai: { key: "not-a-real-key" } }));
+    try {
+      createApp();
+      expect(resolveProvider()).toBe("anthropic");
+    } finally {
+      rmSync(credentials);
+    }
+  });
+
+  test("retrying a failed first command still sends the opening", async () => {
+    await withAccount(async (base, fake) => {
+      const { session_id } = (await (await fetch(`${base}/reset`, { method: "POST" })).json()) as {
+        session_id: string;
+      };
+      const turn = json({ session_id, command: "/locate ada" });
+      fake.status = 401;
+      expect((await fetch(`${base}/manual`, turn)).status).toBe(500);
+      fake.status = 200;
+      expect((await fetch(`${base}/manual`, turn)).status).toBe(200);
+      expect(JSON.stringify(fake.calls.slice(-1))).toContain("welcome to the simulation");
+    });
+  }, 30_000);
+
   test("/identity cannot be triggered by another site", async () => {
     await withAccount(async (base, fake) => {
       // Give the session a summary, so the route would really call the model.
@@ -417,15 +444,19 @@ describe("length limits", () => {
   test("an over-long name is refused on every route that takes one", async () => {
     const session = await newSession();
     const name = "x".repeat(146_854);
-    const put = await app.handle(
-      new Request(url(`/sessions/${session}/metadata`), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
-      })
-    );
+    const put = (metadata: unknown) =>
+      app.handle(
+        new Request(url(`/sessions/${session}/metadata`), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(metadata),
+        })
+      );
+    // This route has no body schema, so neither shape is rejected before the cap.
+    expect((await put({ name: [name] })).status).toBe(413);
+    expect((await put({ insights: name })).status).toBe(413);
     for (const res of [
-      put,
+      await put({ name }),
       await get(`/user?name=${name}`),
       await post("/v1/construct/summary", { session_id: session, name }),
     ]) {

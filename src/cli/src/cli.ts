@@ -97,24 +97,33 @@ function readLine(rl: readline.Interface, prompt: string): Promise<string> {
   });
 }
 
+/** How long input must pause after a blank line before a paste counts as over. */
+const PASTE_SETTLE_MS = 200;
+
 /**
- * Lines up to the first blank one.
+ * Lines up to a blank one that nothing follows.
  *
  * Listens for lines instead of asking for them one by one: a paste arrives as a
  * single chunk, and every line after the first landed before the next question
  * was up, so all but the first were silently dropped.
+ *
+ * A blank line only ends it once input goes quiet, because the blank lines
+ * between a paste's paragraphs arrive with more text right behind them. The last
+ * paragraph may have no newline yet, in which case it is still in `rl.line`.
  */
 function readPaste(rl: readline.Interface): Promise<string> {
   return new Promise((resolve) => {
     const lines: string[] = [];
+    let settle: ReturnType<typeof setTimeout> | undefined;
     const onLine = (raw: string) => {
-      const line = raw.trim();
-      if (line) {
-        lines.push(line);
-        return;
-      }
-      rl.off("line", onLine);
-      resolve(lines.join("\n"));
+      clearTimeout(settle);
+      lines.push(raw.trim());
+      if (lines[lines.length - 1]) return;
+      settle = setTimeout(() => {
+        if (rl.line) return;
+        rl.off("line", onLine);
+        resolve(lines.join("\n").trim());
+      }, PASTE_SETTLE_MS);
     };
     rl.on("line", onLine);
     rl.setPrompt("");
@@ -715,7 +724,7 @@ async function runChat(rl: readline.Interface, summary?: string, identityName?: 
       return;
     }
 
-    if (!name) {
+    while (!name) {
       name = await readInput(rl, theme.identity("Identity name: "), "name");
     }
   }

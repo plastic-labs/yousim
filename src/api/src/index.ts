@@ -157,12 +157,13 @@ function overLimit(fields: Record<string, unknown>): string | undefined {
   const inputs = [command, message, insights];
   if (Array.isArray(prompt)) inputs.push(...prompt.map((m) => m?.content));
 
-  if (typeof name === "string") {
-    const problem = tooLong("name", name);
-    if (problem) return problem;
-  }
-  for (const text of inputs) {
-    const problem = typeof text === "string" && tooLong("input", text);
+  // Not every route has a body schema, so a value may not be a string. It is
+  // measured anyway: an array would reach the prompt just the same.
+  const measure = (v: unknown) => (typeof v === "string" ? v : (JSON.stringify(v) ?? ""));
+  const nameProblem = tooLong("name", measure(name));
+  if (nameProblem) return nameProblem;
+  for (const input of inputs) {
+    const problem = tooLong("input", measure(input));
     if (problem) return problem;
   }
 }
@@ -339,8 +340,10 @@ export const createApp = (opts?: AppOptions) => {
           content: msg.content,
         }));
 
-        if (simulatorHistory.length === 0) {
-          simulatorHistory.push(
+        // No reply yet, rather than no messages: a first attempt that failed has
+        // already stored its command, and the retry still needs the opening.
+        if (!simulatorHistory.some((m) => m.role === "assistant")) {
+          simulatorHistory.unshift(
             { role: "user", content: INITIAL_PROMPT },
             { role: "assistant", content: INITIAL_RESPONSE }
           );
