@@ -304,8 +304,10 @@ yousim config       Show current configuration and where each value came from
 origin. It is the same single-user, no-auth, own-credential arrangement as the
 CLI — not a deployment target, and with no notion of accounts.
 
-The web page is the simulator only. It has `help`, `clear`, `sessions`, `export`
-and `reset`; for `model`, `mode` and `connect`, use the terminal.
+The web page has the same three modes and the same commands, except `connect`,
+which needs the terminal. `model <id>` there switches the whole server until it
+restarts. In `mode constructor`, `done` saves the identity, and `mode chat` right
+after it talks to that identity with nothing to paste.
 
 ## In flux
 

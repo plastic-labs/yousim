@@ -210,7 +210,7 @@ main {
   padding-bottom: 16px;
 }
 
-input.terminal-input {
+.terminal-input {
   font-family: "IBM Plex Mono", monospace;
   padding: 0;
   margin: 0;
@@ -224,7 +224,7 @@ input.terminal-input {
   width: 60%;
 }
 
-input.terminal-input:disabled {
+.terminal-input:disabled {
   opacity: 0.6;
 }
 
@@ -234,7 +234,7 @@ input.terminal-input:disabled {
     padding: 6px;
   }
 
-  input.terminal-input {
+  .terminal-input {
     font-size: 12px;
     width: 70%;
   }

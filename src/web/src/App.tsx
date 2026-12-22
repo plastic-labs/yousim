@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, readReply } from './api';
 import { parseInput } from '../../core/src/commands';
-import { terminalConfig, simCommands, metaCommands, commandNames, terminalOnly, keyHints } from './config';
+import {
+  terminalConfig, simCommands, metaCommands, commandNames, terminalOnly, keyHints,
+  modes, modeIntro, isWholeCommand, type Mode,
+} from './config';
 import './index.css';
 
 type SessionMessage = {
@@ -12,9 +15,15 @@ type SessionMessage = {
   kind?: 'auto' | 'error' | 'command' | 'info' | 'help' | 'banner';
 };
 
+const modeOf = (session: any): Mode =>
+  modes.find((mode) => mode === session.metadata?.mode) ?? 'simulator';
+
 const App: React.FC = () => {
   const [ready, setReady] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>('simulator');
+  const [identityId, setIdentityId] = useState<string | null>(null); // chat only: the session whose summary it is
+  const [loaded, setLoaded] = useState(false); // false while sessionId's contents are unknown
   const [messages, setMessages] = useState<SessionMessage[]>([]);
   const [command, setCommand] = useState('');
   const [sending, setSending] = useState(false);
@@ -85,53 +94,98 @@ const App: React.FC = () => {
 
   const loadOrCreateSession = async () => {
     try {
-      const sessions = await api.getSessions('simulator');
+      const sessions = await api.getSessions();
       if (sessions.length > 0) {
         // First, so a session that fails to load can still be reset.
         setSessionId(sessions[0].id);
+        setMode(modeOf(sessions[0]));
         await openSession(sessions[0]);
       } else {
-        const { session_id } = await api.resetSession('simulator');
-        setSessionId(session_id);
-        setMessages([]);
-        setName('');
+        await startSession('simulator');
       }
     } catch (error) {
       showError(error);
     }
   };
 
+  const info = (content: string): SessionMessage => ({ id: makeId(), content, is_user: false, kind: 'info' });
+
+  /** Start a session, chatting with an identity already written if one is given. */
+  const startSession = async (next: Mode, identity?: { name: string; summary: string }) => {
+    const { session_id } = await api.resetSession(next);
+    // Before the page moves, so a failure leaves it where it was.
+    if (identity) {
+      await api.saveSummary(session_id, identity.summary);
+      await api.updateSessionMetadata(session_id, { name: identity.name });
+    }
+    setSessionId(session_id);
+    setLoaded(true);
+    setMode(next);
+    setIdentityId(identity ? session_id : null);
+    setName(identity?.name ?? '');
+    const intro = identity ? chattingWith(identity.name) : modeIntro[next];
+    setMessages(intro ? [info(intro)] : []);
+  };
+
+  const chattingWith = (who: string) => `Chatting with ${who}. The first reply takes a while.`;
+
   const openSession = async (session: any) => {
+    const next = modeOf(session);
     const { messages: msgs } = await api.getSession(session.id);
+    let source: string = session.id;
+    let summary = next === 'simulator' ? null : await api.getSummary(source);
+    // The API can also chat with an identity that stays on its own session.
+    const built = session.metadata?.constructor_session_id;
+    if (next === 'chat' && !summary && built) summary = await api.getSummary((source = built));
     const first: string = msgs[0]?.content ?? '';
     setSessionId(session.id);
-    setMessages(msgs);
+    setLoaded(true);
+    setMode(next);
+    setIdentityId(next === 'chat' && summary ? source : null);
+    const again = next === 'constructor' ? '\n(As of the last "done". Type it again to include anything since.)' : '';
+    const note = summary ? `Identity summary:\n${summary}${again}` : msgs.length ? '' : modeIntro[next];
+    setMessages(note ? (next === 'chat' ? [info(note), ...msgs] : [...msgs, info(note)]) : msgs);
     // Unanswered name prompts leave empty sessions, which still need a name.
     setName(
-      msgs.length === 0
+      msgs.length === 0 && !summary
         ? ''
-        : session.metadata?.name || (first.startsWith('/locate ') ? first.slice(8) : '')
+        : session.metadata?.name ||
+            (next === 'constructor' ? first.slice(0, 200) : first.startsWith('/locate ') ? first.slice(8) : '')
     );
   };
 
   const show = (kind: SessionMessage['kind'], content: string) =>
     setMessages((prev) => [...prev, { id: makeId(), content, is_user: false, kind }]);
 
+  const runMode = async (wanted?: string) => {
+    if (!wanted) return show('info', `current mode: ${mode}`);
+    const next = modes.find((m) => m === wanted);
+    if (!next) return show('info', `unknown mode "${wanted}": simulator, constructor, or chat`);
+    // Read before leaving, so chatting with an identity just built needs no paste.
+    if (next === 'chat' && mode === 'constructor' && name) {
+      const summary = await api.getSummary(sessionId!);
+      if (!summary) return show('info', `Type "done" first, to write ${name} up.`);
+      return startSession(next, { name, summary });
+    }
+    await startSession(next);
+    setShowIntro(true);
+  };
+
   /** `sessions` lists what is saved; `session <id>` opens one, by any unique prefix. */
   const runSessions = async (prefix?: string) => {
-    const sessions = await api.getSessions('simulator');
+    const sessions = await api.getSessions();
     if (!prefix) {
       const rows = sessions.map(
         (s) =>
           `${s.id === sessionId ? '*' : ' '} ${s.id.slice(0, 8)}  ` +
-          `${s.created_at.slice(0, 16).replace('T', ' ')}  ${s.metadata?.name || '(unnamed)'}`
+          `${s.created_at.slice(0, 16).replace('T', ' ')}  ${modeOf(s).padEnd(11)}  ${s.metadata?.name || '(unnamed)'}`
       );
       show('info', [...rows, '', 'Open one with: session <id>'].join('\n'));
       return;
     }
     const matches = sessions.filter((s) => s.id.startsWith(prefix));
     if (matches.length === 1) await openSession(matches[0]);
-    else if (matches.length === 0) show('info', `No simulator session matching "${prefix}".`);
+    else if (matches.length === 0) show('info', `No session matching "${prefix}".`);
     else show('info', `"${prefix}" matches ${matches.length} sessions. Use more characters.`);
   };
 
@@ -146,6 +200,8 @@ const App: React.FC = () => {
     show('command', typed);
     if (cmd === 'help' || cmd === 'banner') show(cmd, cmd);
     else if (cmd === 'sessions' || cmd === 'session') await runSessions(args[0]);
+    else if (cmd === 'mode') await runMode(args[0]);
+    else if (cmd === 'model') show('info', await api.model(args.join(' ')));
     else if (cmd === 'export') {
       const { messages: saved } = await api.getSession(sessionId!);
       if (!saved.length) return show('info', 'Nothing to export yet: name an identity first.');
@@ -162,10 +218,7 @@ const App: React.FC = () => {
   const handleReset = async () => {
     if (!sessionId) return;
     try {
-      const { session_id } = await api.resetSession('simulator');
-      setSessionId(session_id);
-      setMessages([]);
-      setName('');
+      await startSession(mode);
       setHistory([]);
       setHistoryIndex(0);
       setTempInput('');
@@ -179,7 +232,7 @@ const App: React.FC = () => {
     if (!sessionId || sending) return;
 
     const trimmed = command.trim();
-    if (!trimmed && !name) return;
+    if (!trimmed && !(name && mode === 'simulator')) return;
 
     if (trimmed) {
       const nextHistory = [...history, trimmed];
@@ -188,7 +241,7 @@ const App: React.FC = () => {
     }
 
     const parsed = parseInput(trimmed, commandNames);
-    if (parsed.kind === 'meta') {
+    if (parsed.kind === 'meta' && (mode === 'simulator' || isWholeCommand(parsed.name, parsed.args))) {
       setCommand('');
       // Held until it lands, or a prompt typed meanwhile goes to the old session.
       setSending(true);
@@ -199,6 +252,11 @@ const App: React.FC = () => {
       } finally {
         setSending(false);
       }
+      return;
+    }
+
+    if (!loaded) {
+      show('info', 'This session did not load. Reload the page to try again, or type "reset" for a new one.');
       return;
     }
 
@@ -235,8 +293,42 @@ const App: React.FC = () => {
       await readReply(reader, (chunk) => updateMessage(assistantId, chunk));
     };
 
+    /** A turn whose reply arrives whole. */
+    const ask = async (reply: Promise<string>) => {
+      const id = makeId();
+      appendMessage({ id: makeId(), content: trimmed, is_user: true });
+      appendMessage({ id, content: '', is_user: false });
+      updateMessage(id, await reply);
+    };
+
     try {
-      if (!trimmed && name) {
+      if (mode === 'chat') {
+        if (!identityId) {
+          await api.saveSummary(sessionId, trimmed);
+          setIdentityId(sessionId);
+          show('info', `Identity summary:\n${trimmed}`);
+          show('info', name ? chattingWith(name) : 'What is this identity called?');
+        } else if (!name) {
+          await api.updateSessionMetadata(sessionId, { name: trimmed });
+          setName(trimmed);
+          show('info', chattingWith(trimmed));
+        } else {
+          await ask(api.chat(sessionId, identityId, trimmed));
+        }
+      } else if (mode === 'constructor') {
+        if (!name) {
+          await api.updateSessionMetadata(sessionId, { name: trimmed });
+          await ask(api.construct(sessionId, trimmed));
+          setName(trimmed); // last, as below
+        } else if (trimmed === 'done') {
+          show('command', trimmed);
+          show('info', 'Generating identity summary...');
+          show('info', await api.summarize(sessionId));
+          show('info', `To talk to ${name}, type: mode chat\nTo change something, keep going and type "done" again.`);
+        } else {
+          await ask(api.construct(sessionId, trimmed));
+        }
+      } else if (!trimmed && name) {
         const autoId = makeId();
         appendMessage({
           id: autoId,
@@ -272,7 +364,12 @@ const App: React.FC = () => {
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  // A pasted summary has paragraphs, which a one-line input would run together.
+  const pasting = mode === 'chat' && !identityId;
+  const Field = (pasting ? 'textarea' : 'input') as 'input';
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (pasting && (e.key.startsWith('Arrow') || (e.key === 'Enter' && e.shiftKey))) return;
     switch (e.key) {
       case 'Enter':
         e.preventDefault();
@@ -321,6 +418,12 @@ const App: React.FC = () => {
     if (sending) {
       return <span className="prompt">LOADING...</span>;
     }
+    if (mode === 'chat' && !identityId) {
+      return <span className="prompt">Identity summary &gt;&gt;&gt;</span>;
+    }
+    if (mode !== 'simulator') {
+      return <span className="prompt">{name ? (mode === 'chat' ? name : mode) : 'Identity name'}&gt;</span>;
+    }
     if (!name) {
       return <span className="prompt">Enter a Name to Simulate &gt;&gt;&gt;</span>;
     }
@@ -330,7 +433,7 @@ const App: React.FC = () => {
         <span className="prompt-host">{terminalConfig.hostname}</span>:$ ~
       </span>
     );
-  }, [name, sending]);
+  }, [name, sending, mode, identityId]);
 
   const renderPromptLine = (content: string, key: string) => (
     <p className="terminal-line" key={key}>
@@ -367,6 +470,16 @@ const App: React.FC = () => {
         );
       }
 
+      if (mode !== 'simulator') {
+        if (msg.is_user) return renderPromptLine(msg.content, msg.id!);
+        return (
+          <div className="terminal-block" key={msg.id}>
+            <p className="terminal-line simulator">{mode === 'chat' ? name : 'CONSTRUCTOR'}:</p>
+            <p className="terminal-line simulator">{msg.content}</p>
+          </div>
+        );
+      }
+
       const labelClass = msg.is_user ? 'searcher' : 'simulator';
       const label = 'SIMULATOR CLAUDE:';
       const promptContent =
@@ -386,7 +499,7 @@ const App: React.FC = () => {
 
   const renderHelp = () => (
     <div className="terminal-block">
-      {simCommands.map(([cmd, desc]) => (
+      {mode === 'simulator' && simCommands.map(([cmd, desc]) => (
         <div className="command-row" key={cmd}>
           <span className="command">{cmd}</span>
           <span>{desc}</span>
@@ -400,7 +513,7 @@ const App: React.FC = () => {
         </div>
       ))}
       <div className="terminal-line">&nbsp;</div>
-      {keyHints.map(([keyLabel, desc]) => (
+      {keyHints.filter(([key]) => mode === 'simulator' || key !== '[Enter]').map(([keyLabel, desc]) => (
         <p className="terminal-line" key={keyLabel}>
           Press <span className="keys">{keyLabel}</span> {desc}
         </p>
@@ -458,18 +571,19 @@ const App: React.FC = () => {
 
       <div id="scroll-zone" ref={scrollRef}>
         <div id="terminal">
-          {showIntro && renderBanner()}
-          {showIntro && renderHelp()}
+          {showIntro && mode === 'simulator' && renderBanner()}
+          {showIntro && mode === 'simulator' && renderHelp()}
           {renderMessageBlocks()}
         </div>
 
         <div id="input-line">
           <div className="input-row">
             {promptNode}
-            <input
+            <Field
               ref={inputRef}
               className="terminal-input"
-              type="text"
+              aria-label={pasting ? 'Identity summary' : name ? 'Command' : 'Identity name'}
+              {...(pasting ? { rows: 6 } : { type: 'text' })}
               value={command}
               onChange={(e) => setCommand(e.target.value)}
               onKeyDown={handleKeyDown}

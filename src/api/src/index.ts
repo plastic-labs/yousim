@@ -16,6 +16,10 @@ import {
   SqliteStorage,
   tooLong,
   useConnectedAccount,
+  checkModelId,
+  describeModel,
+  resolveModel,
+  resolveProvider,
 } from "@yousim/core";
 import type { AppOptions } from "@yousim/core/contract";
 import { detectDone } from "./detect-done";
@@ -180,8 +184,8 @@ const refuse = (status: number, reason: string) =>
  * that takes a `message` or a `name` is covered without remembering to be.
  */
 function overLimit(fields: Record<string, unknown>): string | undefined {
-  const { name, command, message, insights, prompt } = fields;
-  const inputs = [command, message, insights];
+  const { name, command, message, insights, summary, prompt } = fields;
+  const inputs = [command, message, insights, summary];
   if (Array.isArray(prompt)) inputs.push(...prompt.map((m) => m?.content));
 
   // Not every route has a body schema, so a value may not be a string. It is
@@ -557,6 +561,32 @@ export const createApp = (opts?: AppOptions) => {
         set.status = 500;
         return { error: error.message };
       }
+    })
+    // An identity brought from elsewhere, such as the CLI's constructor. /chat
+    // treats it like one written here.
+    .post("/summary", async ({ body, userId, set, storage }) => {
+      if (!userId) {
+        set.status = 401;
+        return { error: "Unauthorized" };
+      }
+
+      const { session_id, summary } = body as { session_id: string; summary: string };
+
+      try {
+        if (!(await storage.getSession(session_id, userId))) {
+          set.status = 404;
+          return { error: "Session not found" };
+        }
+        return await storage.insertSummary(session_id, userId, summary);
+      } catch (error: any) {
+        set.status = 500;
+        return { error: error.message };
+      }
+    }, {
+      body: t.Object({
+        session_id: t.String(),
+        summary: t.String({ pattern: "\\S" }),
+      }),
     })
     // POST because it makes paid model calls. As a GET it was outside the guard
     // above, so any page the user had open could spend their credit.
@@ -1012,6 +1042,29 @@ export const createApp = (opts?: AppOptions) => {
   return app;
 };
 
+/**
+ * The routes plus `model`, which belongs to this machine's owner alone. Not in
+ * createApp(): a consumer's callers must not choose what model it pays for.
+ */
+export const localServer = () =>
+  createApp()
+    .get("/api/model", () => describeModel(resolveProvider(), resolveModel()))
+    .post("/api/model", ({ body, set }) => {
+      const model = body.model.trim();
+      const check =
+        /\s/.test(model) || model.length > 200
+          ? { ok: false as const, reason: "That is not a model id." }
+          : checkModelId(resolveProvider(), model);
+      if (!check.ok) {
+        set.status = 400;
+        return { error: check.reason };
+      }
+      process.env.MODEL = model; // read on every call, and gone when this process ends
+      return `model: ${model} (until yousim server restarts)`;
+    }, {
+      body: t.Object({ model: t.String({ pattern: "\\S" }) }),
+    });
+
 export const startServer = async () => {
   // publicDir is resolved from import.meta.dirname, which points inside the
   // embedded bundle in a `bun build --compile` binary — so the frontend
@@ -1030,7 +1083,7 @@ export const startServer = async () => {
   // must not pick up whatever account is connected on the machine it runs on.
   useConnectedAccount();
 
-  const app = createApp();
+  const app = localServer();
   const port = Number(process.env.PORT || 3000);
   // Loopback unless asked otherwise. There is no auth here by design, so a
   // wildcard bind would put every session on this machine within reach of
