@@ -9,7 +9,7 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "scripts": {
-    "dev": "bun --watch run src/index.ts",
+    "dev": "YOUSIM_DEV_ORIGIN=http://localhost:5173 bun --watch run src/index.ts",
     "start": "bun run src/index.ts"
   },
   "dependencies": {

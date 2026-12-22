@@ -107,10 +107,22 @@ interface ChatRequest extends ManualRequest {
  * pairs it with Allow-Credentials. On a server where every request is already
  * the local owner, that means any page the user happens to have open can read
  * their sessions, delete them, and spend their model credit. The built frontend
- * is served from this same origin and needs no allowance at all — this exists
- * for `bun run dev`, where Vite serves the frontend from a second port.
+ * is served from this same origin and needs no allowance at all.
+ *
+ * Local is not enough on its own: any other program's page on another localhost
+ * port is local too. So the origin must be this server's own address, or the one
+ * `bun run dev` names in YOUSIM_DEV_ORIGIN, where Vite serves the frontend from a
+ * second port. The regex still matters: a hostile domain pointed at 127.0.0.1
+ * would match its own Host header.
  */
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
+
+function allowedOrigin(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  if (origin === null || !LOCAL_ORIGIN.test(origin)) return false;
+  const host = request.headers.get("host") ?? new URL(request.url).host;
+  return new URL(origin).host === host || origin === process.env.YOUSIM_DEV_ORIGIN;
+}
 
 /**
  * Requests that change something, and therefore need more than CORS.
@@ -140,9 +152,15 @@ const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const LOCAL_CLIENT_HEADER = "x-yousim-local"; // sent by src/web/src/api.ts
 
-const forbidden = (reason: string) =>
+/**
+ * Largest request body. The biggest real one is a /chat `prompt`: seven messages
+ * plus a command at MAX_INPUT_LENGTH, about 770 KB if every character is 3 bytes.
+ */
+const MAX_BODY_BYTES = 1024 * 1024;
+
+const refuse = (status: number, reason: string) =>
   new Response(JSON.stringify({ error: reason }), {
-    status: 403,
+    status,
     headers: { "Content-Type": "application/json" },
   });
 
@@ -166,6 +184,24 @@ function overLimit(fields: Record<string, unknown>): string | undefined {
     const problem = tooLong("input", measure(input));
     if (problem) return problem;
   }
+}
+
+/**
+ * Session metadata a client may write. The rest is the server's own, above all
+ * `identity_prompt`, which /chat sends to the model as instructions.
+ */
+const WRITABLE_METADATA = ["name", "insights", "mode"];
+
+/** Whether a stored prompt is one /chat built from this summary, not something planted. */
+function isPromptFor(summary: string, stored: unknown): stored is Message[] {
+  if (!Array.isArray(stored)) return false;
+  const expected = new Identity(summary, "").getPrompt();
+  return (
+    stored.length === expected.length &&
+    stored.every((m, i) => m?.role === expected[i]!.role && typeof m.content === "string") &&
+    // The first three messages are fixed text around the summary.
+    [0, 1, 2].every((i) => stored[i].content === expected[i]!.content)
+  );
 }
 
 /** ASCII record separator: what follows it in a reply is why the reply stopped. */
@@ -252,24 +288,34 @@ export const createApp = (opts?: AppOptions) => {
   // adapter is not. So the import stays static and the bundle keeps its
   // zero-dependency manifest.
   const app = new Elysia(IS_BUN ? {} : { adapter: node() })
-    .use(cors({ origin: LOCAL_ORIGIN }))
+    .use(cors({ origin: allowedOrigin }))
     .onRequest(({ request }) => {
+      // By declared length, before any of it is read. Checked here because only
+      // Bun has a server option for it, and Node runs this too. A chunked body
+      // declares none, and nothing that calls this server needs to send one.
+      if (request.headers.has("transfer-encoding")) {
+        return refuse(411, "Request body must declare its length");
+      }
+      if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) {
+        return refuse(413, `Request body is over the limit of ${MAX_BODY_BYTES} bytes`);
+      }
+
       if (!MUTATING_METHODS.has(request.method)) return;
 
       const origin = request.headers.get("origin");
-      if (origin !== null && !LOCAL_ORIGIN.test(origin)) {
-        return forbidden("Cross-origin request refused");
+      if (origin !== null && !allowedOrigin(request)) {
+        return refuse(403, "Cross-origin request refused");
       }
       const fromBrowser = origin !== null || request.headers.has("sec-fetch-site");
       if (fromBrowser && !request.headers.has(LOCAL_CLIENT_HEADER)) {
-        return forbidden("Missing X-YouSim-Local header");
+        return refuse(403, "Missing X-YouSim-Local header");
       }
     })
     // Who is calling, and where their data lives.
     //
-    // With no resolver injected this is the constant it always was, and the
-    // `if (!userId)` guard on every handler below cannot fire. With one
-    // injected it can, and a `null` answer is answered 401 — never by falling
+    // The `if (!userId)` guard on every handler below is real, not leftover: it
+    // is how a consumer's resolver turns a request away. It cannot fire in the
+    // local server, where this is a constant. With a resolver injected it can, and a `null` answer is answered 401 — never by falling
     // back to LOCAL_USER, which in a multi-caller deployment would hand one
     // tenant another's sessions. `userId` is typed `string | null` precisely so
     // that a handler which forgets the guard fails to compile: every storage
@@ -305,26 +351,6 @@ export const createApp = (opts?: AppOptions) => {
     // one place people look when they are already confused.
     .get("/api/health", () => "YouSim API - Elysia")
     .get("/api/mode", () => ({ auth: "local" as const }))
-    .get("/user", async ({ query, set, userId, storage }) => {
-      if (!userId) {
-        set.status = 401;
-        return { error: "Unauthorized" };
-      }
-
-      const { name } = query as { name: string };
-      if (!name) {
-        set.status = 400;
-        return { error: "Name is required" };
-      }
-
-      try {
-        const data = await storage.upsertUser(userId, name);
-        return { user_id: data.id };
-      } catch (error: any) {
-        set.status = 500;
-        return { error: error.message };
-      }
-    })
     .post("/manual", async ({ body, userId, set, storage }) => {
       if (!userId) {
         set.status = 401;
@@ -549,11 +575,8 @@ export const createApp = (opts?: AppOptions) => {
           return { error: "Invalid chat session" };
         }
 
-        // Get or use cached identity prompt
-        let identityPrompt = prompt;
-        if (!identityPrompt && session.metadata?.identity_prompt) {
-          identityPrompt = session.metadata.identity_prompt;
-        }
+        const cached = session.metadata?.identity_prompt;
+        const identityPrompt = prompt ?? (isPromptFor(summary.content, cached) ? cached : undefined);
 
         const messages = await storage.getMessages(session_id, userId);
 
@@ -578,8 +601,9 @@ export const createApp = (opts?: AppOptions) => {
         await storage.insertMessage(session_id, userId, command, true);
         await storage.insertMessage(session_id, userId, responseText, false);
 
-        // Cache prompt if not already cached
-        if (!session.metadata?.identity_prompt) {
+        // Only a prompt built here is kept: one the caller sent speaks for that
+        // request, and storing it would make every later one trust it.
+        if (!identityPrompt) {
           await storage.updateSessionMetadata(session_id, userId, {
             ...session.metadata,
             identity_prompt: identity.getPrompt(),
@@ -700,10 +724,31 @@ export const createApp = (opts?: AppOptions) => {
       }
 
       const { session_id } = params;
-      const metadata = body as Record<string, any>;
+      const fields = Object.entries((body ?? {}) as Record<string, unknown>);
+      const refused = fields.filter(([k, v]) => !WRITABLE_METADATA.includes(k) || typeof v !== "string");
+      if (refused.length) {
+        set.status = 400;
+        return {
+          error:
+            `Cannot set ${refused.map(([k]) => k).join(", ")}. ` +
+            `Only ${WRITABLE_METADATA.join(", ")} can be set, and only to text.`,
+        };
+      }
 
       try {
-        const data = await storage.updateSessionMetadata(session_id, userId, metadata);
+        const session = await storage.getSession(session_id, userId);
+        if (!session) {
+          set.status = 404;
+          return { error: "Session not found" };
+        }
+        const serverOwned = Object.entries(session.metadata).filter(
+          ([k]) => !WRITABLE_METADATA.includes(k)
+        );
+        const data = await storage.updateSessionMetadata(
+          session_id,
+          userId,
+          Object.fromEntries([...serverOwned, ...fields])
+        );
         return {
           session_id: data.id,
           metadata: data.metadata,

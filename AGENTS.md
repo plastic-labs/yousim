@@ -35,9 +35,12 @@ and none is redundant:
   it is reached through srvx, which translates `hostname` -> `host` and
   silently **drops** an unrecognised `host` — leaving the bind on `0.0.0.0`.
   Verified in both directions. Do not "simplify" it.
-- **CORS is scoped to local origins.** `cors()` with no options reflects any
-  Origin back with Allow-Credentials, which would let any page the user has open
-  read their sessions and spend their model credit.
+- **CORS is scoped to the server's own origin.** `cors()` with no options reflects
+  any Origin back with Allow-Credentials, which would let any page the user has
+  open read their sessions and spend their model credit. Another localhost port is
+  another program, so it is refused too. `bun run dev` serves the UI from Vite's
+  port and names that one origin in `YOUSIM_DEV_ORIGIN`; do not hard-code it, since
+  every Vite project uses the same port.
 - **Mutating routes are gated separately from CORS.** CORS decides who may
   *read* a response; the handler has already run by the time it withholds one.
   `POST /reset` takes no body, so it was a CORS *simple* request: any tab could
@@ -51,6 +54,19 @@ and none is redundant:
 
   Only those four methods are gated, so **a route that spends model credit must
   not be a GET**. `/identity` was one, and any open page could trigger it.
+  Nor may one that writes.
+
+Two more limits apply to every request, whoever sends it:
+
+- **Bodies are capped at 1 MiB by declared length**, in the same hook, so an
+  oversized one is refused before it is read. It is not Bun's
+  `maxRequestBodySize` because Node has no equivalent. A chunked body declares no
+  length and gets a 411.
+- **Session metadata is an allowlist** (`name`, `insights`, `mode`).
+  `identity_prompt` lives there too and `/chat` sends it to the model as
+  instructions, so only `/chat` may write it. It stores only a prompt it built
+  itself, never one from the request, and reuses a stored one only if it matches
+  the session's summary.
 
 `HOST` is in `CWD_ENV_KEYS` for the same reason `OPENAI_BASE_URL` is: a cloned
 repo's `./.env` must not be able to widen the bind.

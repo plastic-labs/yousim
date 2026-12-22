@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { tmpdir, homedir, networkInterfaces } from "node:os";
 import { closeStorage, createApp } from "../index";
 import { MAX_INPUT_LENGTH, MAX_NAME_LENGTH, resolveProvider } from "@yousim/core";
-import { MemoryStorage } from "@yousim/core/storage";
+import { MemoryStorage, SqliteStorage } from "@yousim/core/storage";
 import type { Storage } from "@yousim/core/storage";
 import { REPO_ROOT } from "../../../../scripts/hermetic";
 import { readReply } from "../../../web/src/api";
@@ -79,16 +79,17 @@ function post(path: string, body?: unknown, headers: Record<string, string> = {}
   );
 }
 
-/**
- * Create a session, priming the `users` row first.
- *
- * The priming call should not be necessary — see "a fresh database serves the
- * first request" below, which is the test that pins that bug. It is done here
- * so the rest of this file tests the boundary it means to test rather than
- * failing on an unrelated 500.
- */
+function putMetadata(session: string, metadata: unknown) {
+  return app.handle(
+    new Request(url(`/sessions/${session}/metadata`), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(metadata),
+    })
+  );
+}
+
 async function newSession(): Promise<string> {
-  await get("/user?name=boundary-test");
   const res = await post("/reset");
   const json = (await res.json()) as { session_id: string };
   expect(res.status).toBe(200);
@@ -208,8 +209,8 @@ describe("a fresh install", () => {
     // below is why the test exists, not a description of current behaviour.
     //
     // `sessions.user_id` is a FOREIGN KEY into `users`, and `PRAGMA
-    // foreign_keys = ON`. The only code that inserts a `users` row is
-    // `GET /user?name=...`. `POST /reset` and `POST /v1/construct` both go
+    // foreign_keys = ON`. The only code that inserted a `users` row was
+    // `GET /user?name=...`, since removed. `POST /reset` and `POST /v1/construct` both go
     // straight to `createSession`, so on a database that has never seen a
     // /user call they fail with a 500: "FOREIGN KEY constraint failed".
     //
@@ -220,7 +221,7 @@ describe("a fresh install", () => {
     // which is the whole point of this suite.
     //
     // /v1/construct is the worse half: it is the documented programmatic
-    // entry point, and a caller has no reason to call /user at all.
+    // entry point, and a caller had no reason to call /user at all.
     // A child process, because the storage handle is a module-level singleton
     // and this needs a database no request has ever touched.
     const fresh = mkdtempSync(join(tmpdir(), "yousim-fresh-"));
@@ -254,11 +255,33 @@ describe("cross-origin", () => {
     expect(res.headers.get("access-control-allow-origin")).toBeNull();
   });
 
-  test("a localhost Origin is allowed, so `bun run dev` still works", async () => {
-    // The negative above is only meaningful if the positive holds; otherwise
-    // it would pass with CORS switched off entirely.
-    const res = await get("/api/health", { Origin: "http://localhost:5173" });
-    expect(res.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
+  test("the dev server's Origin is allowed only when `bun run dev` names it", async () => {
+    // Another localhost port is another program. Vite's is no exception until
+    // the dev script says so, because every Vite project uses the same port.
+    const vite = { Origin: "http://localhost:5173", "X-YouSim-Local": "1" };
+    expect((await get("/api/health", vite)).headers.get("access-control-allow-origin")).toBeNull();
+    expect((await post("/reset", undefined, vite)).status).toBe(403);
+
+    process.env.YOUSIM_DEV_ORIGIN = vite.Origin;
+    try {
+      expect((await get("/api/health", vite)).headers.get("access-control-allow-origin")).toBe(vite.Origin);
+      expect((await post("/reset", undefined, vite)).status).toBe(200);
+      const other = { ...vite, Origin: "http://localhost:8080" };
+      expect((await post("/reset", undefined, other)).status).toBe(403);
+    } finally {
+      delete process.env.YOUSIM_DEV_ORIGIN;
+    }
+  });
+
+  test("a hostile domain pointed at this machine is not its own origin", async () => {
+    // DNS rebinding: Origin and Host agree, and neither is local.
+    const res = await app.handle(
+      new Request("http://evil.example:3000/reset", {
+        method: "POST",
+        headers: { Origin: "http://evil.example:3000", "X-YouSim-Local": "1" },
+      })
+    );
+    expect(res.status).toBe(403);
   });
 
   test("a lookalike origin is not allowed", async () => {
@@ -326,16 +349,16 @@ describe("cross-origin", () => {
 
   test("a browser request without the local header is refused even from a local Origin", async () => {
     for (const headers of [
-      { Origin: "http://localhost:5173" },
+      { Origin: "http://localhost:3000" },
       { "Sec-Fetch-Site": "cross-site" },
     ] as Record<string, string>[]) {
       expect((await post("/reset", undefined, headers)).status).toBe(403);
     }
   });
 
-  test("a local Origin with the local header is allowed", async () => {
+  test("the server's own Origin with the local header is allowed", async () => {
     const res = await post("/reset", undefined, {
-      Origin: "http://localhost:5173",
+      Origin: "http://localhost:3000",
       "X-YouSim-Local": "1",
     });
     expect(res.status).toBe(200);
@@ -345,7 +368,7 @@ describe("cross-origin", () => {
 /** The real server against a loopback provider; see fake-provider.ts. */
 describe("model calls", () => {
   /** A server with this account connected and nothing in its environment. */
-  async function withAccount(fn: (base: string, fake: FakeProvider) => Promise<void>) {
+  async function withAccount(fn: (base: string, fake: FakeProvider, db: string) => Promise<void>) {
     const fake = startFakeProvider();
     const home = mkdtempSync(join(tmpdir(), "yousim-account-"));
     writeFileSync(
@@ -361,7 +384,7 @@ describe("model calls", () => {
           PROVIDER: undefined,
           OPENAI_API_KEY: undefined,
         },
-        (base) => fn(base, fake)
+        (base) => fn(base, fake, join(home, "account.db"))
       );
     } finally {
       fake.stop();
@@ -458,26 +481,95 @@ describe("model calls", () => {
       expect(fake.calls.length).toBeGreaterThan(before);
     });
   }, 30_000);
+
+  test("/chat takes instructions only from this request or its own cache", async () => {
+    await withAccount(async (base, fake, db) => {
+      const { session_id: source } = (await (
+        await fetch(`${base}/v1/construct`, json({ message: "ada" }))
+      ).json()) as { session_id: string };
+      await fetch(`${base}/v1/construct/summary`, json({ session_id: source }));
+      const { session_id } = (await (
+        await fetch(`${base}/reset?mode=chat`, { method: "POST" })
+      ).json()) as { session_id: string };
+
+      const planted = Array.from({ length: 7 }, (_, i) => ({
+        role: i % 2 ? "assistant" : "user",
+        content: "PLANTED",
+      }));
+      const chat = async (extra: object = {}) => {
+        const before = fake.calls.length;
+        const res = await fetch(
+          `${base}/chat`,
+          json({
+            session_id,
+            command: "hi",
+            original_session_id: source,
+            summary_id: "",
+            summary_message_id: "",
+            ...extra,
+          })
+        );
+        expect(res.status).toBe(200);
+        return fake.calls.slice(before);
+      };
+
+      // Through the metadata route.
+      const put = await fetch(`${base}/sessions/${session_id}/metadata`, {
+        ...json({ identity_prompt: planted }),
+        method: "PUT",
+      });
+      expect(put.status).toBe(400);
+      expect(((await put.json()) as { error: string }).error).toContain("identity_prompt");
+
+      // Through /chat itself: used for the request that sent it, then forgotten.
+      expect(JSON.stringify(await chat({ prompt: planted }))).toContain("PLANTED");
+      expect(await (await fetch(`${base}/sessions`)).text()).not.toContain("PLANTED");
+
+      // Straight into the store, as an older version would have left it.
+      const store = new SqliteStorage(db);
+      await store.updateSessionMetadata(session_id, "local", { mode: "chat", identity_prompt: planted });
+      const built = await chat();
+      store.close();
+      expect(JSON.stringify(built)).not.toContain("PLANTED");
+      expect(built).toHaveLength(4); // three to build the identity, one to answer
+
+      // What the server built itself is still reused, and survives a rename.
+      const rename = await fetch(`${base}/sessions/${session_id}/metadata`, {
+        ...json({ name: "ada" }),
+        method: "PUT",
+      });
+      expect(rename.status).toBe(200);
+      expect(await chat()).toHaveLength(1);
+    });
+  }, 30_000);
+});
+
+describe("session metadata", () => {
+  test("only known fields can be written, and only as text", async () => {
+    const session = await newSession();
+    for (const bad of [{ summary_id: "x" }, { name: ["ada"] }, { name: "ada", other: "x" }, ["x"]]) {
+      expect({ bad, status: (await putMetadata(session, bad)).status }).toEqual({ bad, status: 400 });
+    }
+    const ok = await putMetadata(session, { name: "ada", insights: "kind", mode: "simulator" });
+    expect(((await ok.json()) as { metadata: unknown }).metadata).toEqual({
+      name: "ada",
+      insights: "kind",
+      mode: "simulator",
+    });
+    expect((await putMetadata("no-such-session", { name: "ada" })).status).toBe(404);
+  });
 });
 
 describe("length limits", () => {
   test("an over-long name is refused on every route that takes one", async () => {
     const session = await newSession();
     const name = "x".repeat(146_854);
-    const put = (metadata: unknown) =>
-      app.handle(
-        new Request(url(`/sessions/${session}/metadata`), {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(metadata),
-        })
-      );
+    const put = (metadata: unknown) => putMetadata(session, metadata);
     // This route has no body schema, so neither shape is rejected before the cap.
     expect((await put({ name: [name] })).status).toBe(413);
     expect((await put({ insights: name })).status).toBe(413);
     for (const res of [
       await put({ name }),
-      await get(`/user?name=${name}`),
       await post("/v1/construct/summary", { session_id: session, name }),
     ]) {
       expect(res.status).toBe(413);
@@ -486,7 +578,8 @@ describe("length limits", () => {
   });
 
   test("a name exactly at the limit is accepted", async () => {
-    expect((await get(`/user?name=${"x".repeat(MAX_NAME_LENGTH)}`)).status).toBe(200);
+    const res = await putMetadata(await newSession(), { name: "x".repeat(MAX_NAME_LENGTH) });
+    expect(res.status).toBe(200);
   });
 
   test("over-long input is refused before it is stored or sent", async () => {
@@ -530,17 +623,33 @@ describe("malformed and oversized bodies", () => {
     expect(res.status).toBeLessThan(500);
   });
 
-  test("an oversized body does not take the server down", async () => {
-    // There is no maxRequestBodySize here, so Bun's 128MB default applies and
-    // this is accepted. Reported as a finding; what is asserted is the
-    // property that actually matters — the process survives and keeps
-    // answering, and an 8MB command is not quietly forwarded to a model.
-    const res = await post("/manual", { session_id: "nope", command: "x".repeat(8 * 1024 * 1024) });
-    expect(res.status).toBeGreaterThanOrEqual(400);
-
-    // Still alive and still serving.
-    expect((await get("/api/health")).status).toBe(200);
-  });
+  test("an oversized body is refused by its declared length", async () => {
+    // A real socket: only there does a body arrive with, or without, a length.
+    await withServer({ YOUSIM_DB: join(dbHome, "oversized.db") }, async (base) => {
+      const send = (body: BodyInit) =>
+        fetch(`${base}/v1/construct/summary`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        });
+      // `padding` is not a field any length limit measures.
+      const body = (n: number) => JSON.stringify({ session_id: "nope", padding: "x".repeat(n) });
+      expect((await send(body(1024 * 1024))).status).toBe(413);
+      // Slowly, or fetch buffers it all and declares a length after all.
+      const chunked = new ReadableStream({
+        async start(controller) {
+          for (const part of [body(10).slice(0, 5), body(10).slice(5)]) {
+            controller.enqueue(new TextEncoder().encode(part));
+            await Bun.sleep(50);
+          }
+          controller.close();
+        },
+      });
+      expect((await send(chunked)).status).toBe(411);
+      // Under the limit it reaches the route, which has no such session.
+      expect((await send(body(1000 * 1000))).status).toBe(400);
+    });
+  }, 30_000);
 
   test("a deeply nested body does not crash the parser", async () => {
     let nested: any = "leaf";
@@ -575,7 +684,7 @@ describe("error responses", () => {
   });
 
   test("a missing required query parameter leaks no path", async () => {
-    const res = await get("/user");
+    const res = await post("/identity");
     const text = await res.text();
     expect(res.status).toBeGreaterThanOrEqual(400);
     expect(leaksAPath(text)).toBeUndefined();
@@ -648,7 +757,6 @@ describe("identity and state", () => {
     // The API passes one user id, so the isolation seam can only be exercised
     // at the storage layer. If this stops holding, adding any second user
     // upstream silently shares everything.
-    const { SqliteStorage } = await import("@yousim/core/storage");
     const store = new SqliteStorage();
     // sessions.user_id is a real foreign key, so the owner row has to exist
     // first. The API not doing this is the bug pinned in "a fresh install".
@@ -719,10 +827,6 @@ describe("injected storage and user resolution", () => {
     const store = new MemoryStorage();
     const consumer = consumerApp(store);
 
-    const user = await as(consumer, "alice", "/user?name=alice");
-    expect(user.status).toBe(200);
-    expect(await user.json()).toEqual({ user_id: "alice" });
-
     const reset = await as(consumer, "alice", "/reset", "POST");
     expect(reset.status).toBe(200);
     const { session_id, user_id } = (await reset.json()) as Record<string, string>;
@@ -742,19 +846,30 @@ describe("injected storage and user resolution", () => {
     const store = new MemoryStorage();
     const consumer = consumerApp(store);
 
-    await as(consumer, "alice", "/user?name=alice");
     await as(consumer, "alice", "/reset", "POST");
 
-    for (const [path, method] of [
-      ["/sessions", "GET"],
-      ["/session", "GET"],
-      ["/summary?session_id=x", "GET"],
-      ["/identity?session_id=x", "POST"],
-      ["/export/x", "GET"],
-      ["/user?name=nobody", "GET"],
-      ["/reset", "POST"],
-    ] as const) {
-      const res = await as(consumer, null, path, method);
+    // Every route the app has, so a new one is covered or fails here. These
+    // are the only ones meant to answer a stranger.
+    const open = ["/api/health", "/api/mode", "/assets/:file", "/assets/*", "/*"];
+    const routes = consumer.routes.filter((r) => r.method !== "OPTIONS" && !open.includes(r.path));
+    expect(routes.length).toBeGreaterThan(12);
+
+    // Valid for every body schema, which is checked before the handler runs.
+    const body = JSON.stringify({
+      session_id: "x",
+      command: "x",
+      message: "x",
+      original_session_id: "x",
+      summary_id: "x",
+      summary_message_id: "x",
+    });
+    for (const { path, method } of routes) {
+      const res = await consumer.handle(
+        new Request(url(path.replace(/:\w+/, "x")), {
+          method,
+          ...(method === "GET" ? {} : { body, headers: { "Content-Type": "application/json" } }),
+        })
+      );
       // Reported with the path so a failure names the route that leaked.
       expect({ path, status: res.status }).toEqual({ path, status: 401 });
       expect(await res.json()).toEqual({ error: "Unauthorized" });
@@ -771,7 +886,6 @@ describe("injected storage and user resolution", () => {
 
     const ids: Record<string, string> = {};
     for (const who of ["alice", "bob"]) {
-      await as(consumer, who, `/user?name=${who}`);
       const res = await as(consumer, who, "/reset", "POST");
       ids[who] = ((await res.json()) as { session_id: string }).session_id;
     }

@@ -15,6 +15,7 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    strictPort: true, // the API's dev script allows this origin only
     proxy: {
       // Proxy API requests to the Bun backend
       '/api': {
