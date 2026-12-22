@@ -207,7 +207,7 @@ esac
   } finally {
     rmSync(bin, { recursive: true, force: true });
   }
-});
+}, 30_000); // each step is its own process
 
 test("an entry with an unusable date still lists", () => {
   isolate();

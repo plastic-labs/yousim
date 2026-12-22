@@ -594,7 +594,8 @@ describe("model calls", () => {
       fake.failMidway = "stall";
       const res = await ask();
       page.abort();
-      await expect(res.text()).rejects.toThrow(/abort/i);
+      // Raced, because `rejects` on a promise that never settles hangs the whole run.
+      expect(await Promise.race([res.text().catch(String), Bun.sleep(3_000)])).toMatch(/abort/i);
       expect(log).not.toHaveBeenCalled();
 
       storage.getMessages = () => Promise.reject(new Error("disk full"));
