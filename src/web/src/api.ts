@@ -137,6 +137,8 @@ export const api = {
     return res.json();
   },
 
+  exportUrl: (sessionId: string) => `${API_BASE}/export/${sessionId}`,
+
   async updateSessionMetadata(sessionId: string, metadata: Record<string, any>): Promise<{ session_id: string; metadata: Record<string, any> }> {
     const res = await fetch(`${API_BASE}/sessions/${sessionId}/metadata`, {
       method: 'PUT',

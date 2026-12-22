@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, readReply } from './api';
-import { terminalConfig, simCommands, metaCommands, keyHints } from './config';
+import { parseInput } from '../../core/src/commands';
+import { terminalConfig, simCommands, metaCommands, commandNames, terminalOnly, keyHints } from './config';
 import './index.css';
 
 type SessionMessage = {
@@ -8,7 +9,7 @@ type SessionMessage = {
   content: string;
   created_at?: string;
   is_user: boolean;
-  kind?: 'auto' | 'error';
+  kind?: 'auto' | 'error' | 'command' | 'info' | 'help' | 'banner';
 };
 
 const App: React.FC = () => {
@@ -23,7 +24,6 @@ const App: React.FC = () => {
   const [tempInput, setTempInput] = useState('');
   const [showIntro, setShowIntro] = useState(true);
   const [clearAt, setClearAt] = useState(0);
-  const [extraSections, setExtraSections] = useState<string[]>([]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -76,7 +76,7 @@ const App: React.FC = () => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, extraSections, showIntro, clearAt]);
+  }, [messages, showIntro, clearAt]);
 
   useEffect(() => {
     if (ready && !sending) {
@@ -88,9 +88,7 @@ const App: React.FC = () => {
     try {
       const sessions = await api.getSessions('simulator');
       if (sessions.length > 0) {
-        const latestSession = sessions[0];
-        setSessionId(latestSession.id);
-        await loadMessages(latestSession.id);
+        await openSession(sessions[0]);
       } else {
         const { session_id } = await api.resetSession('simulator');
         setSessionId(session_id);
@@ -102,15 +100,60 @@ const App: React.FC = () => {
     }
   };
 
-  const loadMessages = async (sid?: string) => {
-    const { messages: msgs } = await api.getSession(sid || sessionId || undefined);
+  const openSession = async (session: any) => {
+    const { messages: msgs } = await api.getSession(session.id);
+    const first: string = msgs[0]?.content ?? '';
+    setSessionId(session.id);
     setMessages(msgs);
-    if (!name && msgs.length > 0) {
-      const first = msgs[0];
-      if (first?.content?.startsWith('/locate ')) {
-        setName(first.content.slice(8));
-      }
+    setClearAt(0);
+    // Unanswered name prompts leave empty sessions, which still need a name.
+    setName(
+      msgs.length === 0
+        ? ''
+        : session.metadata?.name || (first.startsWith('/locate ') ? first.slice(8) : '')
+    );
+  };
+
+  const show = (kind: SessionMessage['kind'], content: string) =>
+    setMessages((prev) => [...prev, { id: makeId(), content, is_user: false, kind }]);
+
+  /** `sessions` lists what is saved; `session <id>` opens one, by any unique prefix. */
+  const runSessions = async (prefix?: string) => {
+    const sessions = await api.getSessions('simulator');
+    if (!prefix) {
+      const rows = sessions.map(
+        (s) =>
+          `${s.id === sessionId ? '*' : ' '} ${s.id.slice(0, 8)}  ` +
+          `${s.created_at.slice(0, 16).replace('T', ' ')}  ${s.metadata?.name || '(unnamed)'}`
+      );
+      show('info', [...rows, '', 'Open one with: session <id>'].join('\n'));
+      return;
     }
+    const matches = sessions.filter((s) => s.id.startsWith(prefix));
+    if (matches.length === 1) await openSession(matches[0]);
+    else if (matches.length === 0) show('info', `No session matching "${prefix}".`);
+    else show('info', `"${prefix}" matches ${matches.length} sessions. Use more characters.`);
+  };
+
+  const runMeta = async (typed: string, cmd: string, args: string[]) => {
+    if (cmd === 'clear') {
+      setShowIntro(false);
+      setClearAt(messages.length);
+      return;
+    }
+    if (cmd === 'reset') return handleReset();
+
+    show('command', typed);
+    if (cmd === 'help' || cmd === 'banner') show(cmd, cmd);
+    else if (cmd === 'sessions' || cmd === 'session') await runSessions(args[0]);
+    else if (cmd === 'export') {
+      if (!name) return show('info', 'Nothing to export yet: name an identity first.');
+      const link = document.createElement('a');
+      link.href = api.exportUrl(sessionId!);
+      link.download = '';
+      link.click();
+      show('info', 'Downloading this session.');
+    } else show('info', terminalOnly[cmd]);
   };
 
   const handleReset = async () => {
@@ -124,7 +167,6 @@ const App: React.FC = () => {
       setHistoryIndex(0);
       setTempInput('');
       setShowIntro(true);
-      setExtraSections([]);
       setClearAt(0);
     } catch (error) {
       showError(error);
@@ -143,29 +185,14 @@ const App: React.FC = () => {
       setHistoryIndex(nextHistory.length);
     }
 
-    if (trimmed === 'clear') {
-      setShowIntro(false);
-      setExtraSections([]);
-      setClearAt(messages.length);
+    const parsed = parseInput(trimmed, commandNames);
+    if (parsed.kind === 'meta') {
       setCommand('');
-      return;
-    }
-
-    if (trimmed === 'help') {
-      setExtraSections((prev) => [...prev, `help-${Date.now()}`]);
-      setCommand('');
-      return;
-    }
-
-    if (trimmed === 'banner') {
-      setExtraSections((prev) => [...prev, `banner-${Date.now()}`]);
-      setCommand('');
-      return;
-    }
-
-    if (trimmed === 'reset') {
-      await handleReset();
-      setCommand('');
+      try {
+        await runMeta(trimmed, parsed.name, parsed.args);
+      } catch (error) {
+        showError(error);
+      }
       return;
     }
 
@@ -311,7 +338,14 @@ const App: React.FC = () => {
 
   const renderMessageBlocks = () => {
     const sliced = messages.slice(clearAt);
+    const firstTurn = sliced.find((msg) => msg.is_user);
     return sliced.map((msg, index) => {
+      if (msg.kind === 'command') return renderPromptLine(msg.content, msg.id!);
+      if (msg.kind === 'help') return <React.Fragment key={msg.id}>{renderHelp()}</React.Fragment>;
+      if (msg.kind === 'banner') return <React.Fragment key={msg.id}>{renderBanner()}</React.Fragment>;
+      if (msg.kind === 'info') {
+        return <p className="terminal-line" key={msg.id}>{msg.content}</p>;
+      }
       if (msg.kind === 'error') {
         return (
           <p className="terminal-line error" role="alert" key={msg.id}>
@@ -331,7 +365,7 @@ const App: React.FC = () => {
       const labelClass = msg.is_user ? 'searcher' : 'simulator';
       const label = 'SIMULATOR CLAUDE:';
       const promptContent =
-        msg.is_user && index === 0 && msg.content.startsWith('/locate ')
+        msg === firstTurn && msg.content.startsWith('/locate ')
           ? msg.content.slice(8)
           : msg.content;
 
@@ -345,8 +379,8 @@ const App: React.FC = () => {
     });
   };
 
-  const renderHelp = (key?: string) => (
-    <div className="terminal-block" key={key || 'help-block'}>
+  const renderHelp = () => (
+    <div className="terminal-block">
       {simCommands.map(([cmd, desc]) => (
         <div className="command-row" key={cmd}>
           <span className="command">{cmd}</span>
@@ -369,8 +403,8 @@ const App: React.FC = () => {
     </div>
   );
 
-  const renderBanner = (key?: string) => (
-    <div className="terminal-block banner" key={key || 'banner-block'}>
+  const renderBanner = () => (
+    <div className="terminal-block banner">
       {terminalConfig.ascii.map((line, idx) => (
         <pre key={idx}>{line}</pre>
       ))}
@@ -421,9 +455,6 @@ const App: React.FC = () => {
         <div id="terminal">
           {showIntro && renderBanner()}
           {showIntro && renderHelp()}
-          {extraSections.map((section) =>
-            section.startsWith('banner') ? renderBanner(section) : renderHelp(section)
-          )}
           {renderMessageBlocks()}
         </div>
 

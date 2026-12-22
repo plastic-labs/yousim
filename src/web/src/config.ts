@@ -48,11 +48,30 @@ export const simCommands = [
   ["/[create]", "Invent your own command to interact with the latent space"],
 ];
 
-// Only what App.tsx handles: anything else typed is sent to the simulator.
+// What `help` lists. App.tsx handles each one.
 export const metaCommands = [
   ["help", "Access this command list at any time"],
   ["clear", "Clear the terminal"],
+  ["sessions", "List saved sessions, or open one: session <id>"],
+  ["export", "Download this session"],
   ["reset", "Create a new session"],
+];
+
+// Commands the terminal version has and this page does not. Answered here, or
+// they would go to the model as a paid prompt, or become the identity's name.
+export const terminalOnly: Record<string, string> = {
+  model: "This page uses the server's model. To change it, restart yousim server with MODEL=<id>.",
+  mode: "This page only has the simulator. For the others, run yousim in a terminal and type: mode constructor, or mode chat.",
+  connect: "To link an account, run yousim connect in a terminal.",
+  exit: "Close the tab to leave. The session is saved.",
+  quit: "Close the tab to leave. The session is saved.",
+};
+
+export const commandNames = [
+  ...metaCommands.map(([name]) => name),
+  "session",
+  "banner",
+  ...Object.keys(terminalOnly),
 ];
 
 export const keyHints = [

@@ -304,6 +304,9 @@ yousim config       Show current configuration and where each value came from
 origin. It is the same single-user, no-auth, own-credential arrangement as the
 CLI — not a deployment target, and with no notion of accounts.
 
+The web page is the simulator only. It has `help`, `clear`, `sessions`, `export`
+and `reset`; for `model`, `mode` and `connect`, use the terminal.
+
 ## In flux
 
 Two surfaces exist in the tree but are being reworked. Treat them as unstable
