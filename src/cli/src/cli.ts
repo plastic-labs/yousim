@@ -600,7 +600,7 @@ async function runSimulator(rl: readline.Interface, resumeId?: string) {
     } catch (error: any) {
       console.error("Error in conversation:", error.message);
       // Persist whatever streamed before the failure rather than dropping it.
-      if (simulatorResponse) await rec.assistant(simulatorResponse);
+      if (simulatorResponse.trim()) await rec.assistant(simulatorResponse);
       return;
     }
 

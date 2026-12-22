@@ -526,6 +526,28 @@ describe.skipIf(!!skip)("when something goes wrong mid-session", () => {
     }
   }, 30_000);
 
+  test("a blank reply is not saved, and a cut-off one is", async () => {
+    const fake = startFakeProvider();
+    const pty = launchPty([], fakeProviderEnv(fake));
+    try {
+      await pty.expect(/Enter a name:/);
+      fake.reply = " \n";
+      pty.send("ada");
+      await pty.expect(/empty reply[^]*\$ /);
+      pty.send("sessions");
+      await pty.expect(/ 1 msgs/);
+      fake.reply = "PARTIAL";
+      fake.failMidway = "error";
+      pty.send("hello");
+      await pty.expect(/cut short[^]*\$ /);
+      pty.send("sessions");
+      await pty.expect(/ 3 msgs/);
+    } finally {
+      await pty.close();
+      fake.stop();
+    }
+  });
+
   test("input ending during a reply is a normal exit", async () => {
     const pty = launchPty();
     try {
