@@ -117,6 +117,8 @@ export const CWD_ENV_KEYS = [
   "YOUSIM_KEYCHAIN",
   "PORT",
   "HOST",
+  "YOUSIM_DEV_ORIGIN",
+  "YOUSIM_ALLOWED_HOSTS",
   "VITE_API_URL",
 ];
 

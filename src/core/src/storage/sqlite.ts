@@ -136,7 +136,7 @@ export class SqliteStorage implements Storage {
   async createSession(userId: string, metadata: Record<string, any> = {}): Promise<StoredSession> {
     // sessions.user_id is a real foreign key and `foreign_keys` is ON, so a
     // session for an owner that has never been written fails outright with
-    // "FOREIGN KEY constraint failed". Only the API's `GET /user` wrote that
+    // "FOREIGN KEY constraint failed". Only one API route used to write that
     // row, so every other entry point 500'd on a database it had just created
     // itself. Ensuring it here rather than in each caller is what makes that
     // true for the next entry point too.

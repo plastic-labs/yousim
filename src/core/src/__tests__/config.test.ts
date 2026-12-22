@@ -71,7 +71,15 @@ test("only variables this package reads are dropped; the rest are none of our bu
 test("the allowlist covers every key the config layers resolve", () => {
   // A key readable from config but absent here would still be settable by a
   // cwd .env, which is the whole hole this closes.
-  for (const key of ["PROVIDER", "MODEL", "OPENAI_BASE_URL", "YOUSIM_DB", "PORT"]) {
+  for (const key of [
+    "PROVIDER",
+    "MODEL",
+    "OPENAI_BASE_URL",
+    "YOUSIM_DB",
+    "PORT",
+    "YOUSIM_DEV_ORIGIN",
+    "YOUSIM_ALLOWED_HOSTS",
+  ]) {
     expect(CWD_ENV_KEYS).toContain(key);
   }
   expect(CWD_ENV_KEYS).not.toContain("SUPABASE_URL");

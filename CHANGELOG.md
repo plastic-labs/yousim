@@ -98,6 +98,18 @@ Package version `0.1.0`. Contract version `0.1.0`.
 - **`/identity` is now a `POST`.** It makes paid model calls, and as a `GET` it
   was outside the cross-origin guard, so any open page could trigger it.
 - Retrying a first command that failed still sends the simulator its opening.
+- **Pages on other localhost ports can no longer use the local server.** Any of
+  them could read sessions and spend model credit. Only the server's own page can.
+  A domain re-pointed at `127.0.0.1` is refused too; list any other name the
+  server is reached by, such as `host.docker.internal`, in `YOUSIM_ALLOWED_HOSTS`.
+- **Session metadata accepts only `name`, `insights` and `mode`.** A client could
+  store its own `identity_prompt`, which later `/chat` calls followed. A `prompt`
+  sent to `/chat` now applies to that request only, so send it every time or not
+  at all. Existing chat sessions rebuild theirs once.
+- Naming a session no longer drops its mode, which hid it from the web UI.
+- **Request bodies over 1 MiB are refused** with a 413, and bodies that do not
+  declare a length with a 411.
+- **`GET /user` is removed.** It wrote to the database, and nothing needed it.
 - The session id is sanitized before it is used in an export's filename.
 - Unknown CLI flags are rejected rather than ignored.
 - The local server binds `127.0.0.1` rather than Bun's wildcard default, and
