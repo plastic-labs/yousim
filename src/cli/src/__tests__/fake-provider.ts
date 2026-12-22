@@ -34,6 +34,8 @@ export interface FakeProvider {
   reply: string;
   /** HTTP status of the next response. Anything but 200 is a provider error. */
   status: number;
+  /** Send `reply`, then a provider error in place of the normal ending. */
+  failMidway: boolean;
   stop(): void;
 }
 
@@ -50,7 +52,7 @@ const frame = (delta: Record<string, unknown>, finish: string | null) =>
 export function startFakeProvider(): FakeProvider {
   const calls: RecordedCall[] = [];
 
-  const state = { reply: "ok.", status: 200 };
+  const state = { reply: "ok.", status: 200, failMidway: false };
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -73,8 +75,9 @@ export function startFakeProvider(): FakeProvider {
       const body_ =
         frame({ role: "assistant", content: "" }, null) +
         frame({ content: state.reply }, null) +
-        frame({}, "stop") +
-        "data: [DONE]\n\n";
+        (state.failMidway
+          ? `data: ${JSON.stringify({ error: { message: "overloaded", type: "server_error" } })}\n\n`
+          : frame({}, "stop") + "data: [DONE]\n\n");
 
       return new Response(body_, {
         headers: {
@@ -99,6 +102,12 @@ export function startFakeProvider(): FakeProvider {
     },
     set status(v: number) {
       state.status = v;
+    },
+    get failMidway() {
+      return state.failMidway;
+    },
+    set failMidway(v: boolean) {
+      state.failMidway = v;
     },
     stop: () => server.stop(true),
   };

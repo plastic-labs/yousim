@@ -51,6 +51,8 @@ export interface Pty {
   expect(pattern: RegExp, timeoutMs?: number): Promise<void>;
   /** Type a line, as a user would. */
   send(line: string): void;
+  /** Send exactly these keystrokes, with no Enter. */
+  type(keys: string): void;
   /** Everything seen so far, ANSI-stripped. */
   transcript(): string;
   /** Stop the process and resolve its exit code. */
@@ -102,7 +104,11 @@ export function launchPty(args: string[] = [], extraEnv: Record<string, string> 
     transcript: () => buffer,
 
     send(line) {
-      proc.stdin.write(`${line}\n`);
+      pty.type(`${line}\n`);
+    },
+
+    type(keys) {
+      proc.stdin.write(keys);
       proc.stdin.flush();
     },
 

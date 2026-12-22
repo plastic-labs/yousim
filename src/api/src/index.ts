@@ -168,13 +168,20 @@ function overLimit(fields: Record<string, unknown>): string | undefined {
   }
 }
 
+/** ASCII record separator: what follows it in a reply is why the reply stopped. */
+const STREAM_ERROR = "\x1e"; // read by src/web/src/api.ts
+
 /**
  * Stream an agent's reply as plain text.
  *
  * The first chunk is awaited before responding. Nearly every failure (no key,
  * expired key, retired model, rate limit) happens before it, and once a 200 has
- * gone out there is no way left to say why: the client just sees the connection
- * drop. Rejecting here lets the route answer with an error that has a reason.
+ * gone out the status can no longer say so. Rejecting here lets the route answer
+ * with a real error.
+ *
+ * A failure after that is written into the text, behind STREAM_ERROR. Aborting
+ * instead would lose the reason, and under Bun an aborted stream reaches the
+ * client as a complete one.
  */
 async function streamReply(
   chunks: AsyncGenerator<string>,
@@ -194,7 +201,9 @@ async function streamReply(
         controller.close();
       } catch (error) {
         console.error("Error in stream:", error);
-        controller.error(error);
+        const reason = error instanceof Error ? error.message : String(error);
+        controller.enqueue(`${STREAM_ERROR}${reason}`);
+        controller.close();
       }
     },
   });

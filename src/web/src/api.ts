@@ -31,6 +31,35 @@ async function streamRequest(url: string, options: RequestInit): Promise<Readabl
   return reader;
 }
 
+const STREAM_ERROR = '\x1e'; // written by streamReply in src/api
+
+/** Read a streamed reply to its end. Throws with the reason if it was cut short. */
+export async function readReply(
+  reader: ReadableStreamDefaultReader<string>,
+  onChunk: (chunk: string) => void
+): Promise<string> {
+  let reply = '';
+  let failure: string | undefined;
+  while (true) {
+    const { value, done } = await reader.read().catch(() => {
+      throw new Error('Lost the connection to the yousim server.');
+    });
+    if (done) break;
+    if (failure !== undefined) {
+      failure += value;
+      continue;
+    }
+    const [text, ...rest] = value.split(STREAM_ERROR);
+    if (rest.length) failure = rest.join('');
+    if (text) {
+      reply += text;
+      onChunk(text);
+    }
+  }
+  if (failure !== undefined) throw new Error(failure);
+  return reply;
+}
+
 // API client functions
 export const api = {
   // Create a new session

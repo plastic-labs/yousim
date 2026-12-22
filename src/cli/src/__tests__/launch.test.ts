@@ -206,9 +206,14 @@ describe.skipIf(!!skip)("long and pasted input", () => {
       // Paragraphs, and no newline after the last: both once ended the paste
       // early and fed the remainder to the prompts that follow.
       fake.reply = "HEARD";
-      pty.send("LINE-ONE\nLINE-TWO\n\nPARA-TWO\n\nPARA-THREE");
+      pty.type("LINE-ONE\nLINE-TWO\n\nPARA-TWO\n\nPARA-THREE");
+      // Longer than the settle time, so only the unfinished line holds it open.
+      await Bun.sleep(500);
+      pty.send("");
       pty.send("");
       await pty.expect(/Identity name:/);
+      pty.send(""); // asked again, not taken as an empty name
+      await pty.expect(/Identity name:[^]*Identity name:/);
       pty.send("x".repeat(MAX_NAME_LENGTH + 1));
       await pty.expect(/too long/);
       pty.send("ada");
@@ -219,6 +224,35 @@ describe.skipIf(!!skip)("long and pasted input", () => {
     } finally {
       await pty.close();
       fake.stop();
+    }
+  });
+
+  test("a marked paste survives a stall between paragraphs", async () => {
+    const pty = launchPty([], { YOUSIM_MODE: "chat" });
+    try {
+      await pty.expect(/when done:/);
+      pty.type("\x1b[200~PARA-ONE\n\n");
+      await Bun.sleep(500);
+      expect(pty.transcript()).not.toContain("Identity name:");
+      pty.type("PARA-TWO\x1b[201~");
+      pty.send("");
+      pty.send("");
+      await pty.expect(/Identity name:/);
+    } finally {
+      await pty.close();
+    }
+  });
+
+  test("Ctrl-C just after a blank line exits quietly", async () => {
+    const pty = launchPty([], { YOUSIM_MODE: "chat" });
+    try {
+      await pty.expect(/when done:/);
+      pty.type("PARA-ONE\n\n\x03");
+      await Bun.sleep(600);
+      expect(pty.transcript()).not.toContain("readline was closed");
+      expect(pty.transcript()).not.toContain("Identity name:");
+    } finally {
+      await pty.close();
     }
   });
 

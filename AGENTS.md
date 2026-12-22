@@ -391,11 +391,12 @@ Consequences:
   failure mode most likely to be misread as "YouSim is broken".
 - `streamFromModel()` in `agents.ts` captures `onError` and throws once the
   stream ends, which is what makes a `catch` around an agent's stream real.
-- Over HTTP a reason can only be sent before the 200 is. `streamReply()` in
-  `src/api` therefore waits for the first chunk before responding; a failure
-  after that can only cut the connection, and the web UI says so. That works on
-  Node, which the published command uses. **Under Bun a stream that errors ends
-  as if it were complete**, so there a reply cut short mid-way looks finished.
+- Over HTTP a status can only say a call failed before the 200 is sent.
+  `streamReply()` in `src/api` therefore waits for the first chunk before
+  responding. A later failure is written into the text after an ASCII record
+  separator, which `readReply()` in `src/web/src/api.ts` turns back into an
+  error. Do not replace that with `controller.error()`: under Bun an errored
+  stream reaches the client as if it were complete.
 
 `streamText` is also not async in v5 — it returns its result synchronously.
 The `await` in front of it in `simulate.ts` is a no-op.

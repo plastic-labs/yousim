@@ -23,6 +23,7 @@ import { MAX_INPUT_LENGTH, MAX_NAME_LENGTH, resolveProvider } from "@yousim/core
 import { MemoryStorage } from "@yousim/core/storage";
 import type { Storage } from "@yousim/core/storage";
 import { REPO_ROOT } from "../../../../scripts/hermetic";
+import { readReply } from "../../../web/src/api";
 import { startFakeProvider, type FakeProvider } from "../../../cli/src/__tests__/fake-provider";
 
 const savedEnv = { YOUSIM_HOME: process.env.YOUSIM_HOME, YOUSIM_DB: process.env.YOUSIM_DB };
@@ -414,6 +415,22 @@ describe("model calls", () => {
       fake.status = 200;
       expect((await fetch(`${base}/manual`, turn)).status).toBe(200);
       expect(JSON.stringify(fake.calls.slice(-1))).toContain("welcome to the simulation");
+    });
+  }, 30_000);
+
+  test("a reply that fails midway tells the web client why", async () => {
+    // Under Bun, which runs this server, aborting the stream looked complete.
+    await withAccount(async (base, fake) => {
+      const { session_id } = (await (await fetch(`${base}/reset`, { method: "POST" })).json()) as {
+        session_id: string;
+      };
+      fake.reply = "PARTIAL";
+      fake.failMidway = true;
+      const res = await fetch(`${base}/manual`, json({ session_id, command: "/locate ada" }));
+      const shown: string[] = [];
+      const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+      await expect(readReply(reader, (chunk) => shown.push(chunk))).rejects.toThrow(/cut short.*overloaded/);
+      expect(shown.join("")).toBe("PARTIAL");
     });
   }, 30_000);
 

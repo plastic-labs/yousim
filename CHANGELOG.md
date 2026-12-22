@@ -84,7 +84,8 @@ Package version `0.1.0`. Contract version `0.1.0`.
   provider and the key saved by `yousim connect`, and asked for an Anthropic key.
   As in the CLI, a connected account is now used even when another provider's key
   is exported; set `PROVIDER` to choose.
-- **The web UI says why a reply failed** instead of showing a blank one.
+- **The web UI says why a reply failed** instead of showing a blank one, including
+  when it is cut off partway.
 - **The published web UI works on any port.** The API address from the
   developer's `.env` was being baked into the build.
 - The web UI's `help` lists only commands it has, and its banner shows the real
