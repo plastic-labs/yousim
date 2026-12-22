@@ -156,6 +156,7 @@ const printConfig = async (resolution: import("./config").Resolution) => {
     resolveModel,
     credentialBackend,
     credentialsPath,
+    describeCredentialsFile,
     connectedProvider,
   } = await import("@yousim/core");
   const { KEYS } = await import("./config");
@@ -168,7 +169,7 @@ const printConfig = async (resolution: import("./config").Resolution) => {
     `  credentials  ${
       credentialBackend() === "keychain"
         ? `macOS Keychain (index: ${credentialsPath()})`
-        : `${credentialsPath()} (0600)`
+        : describeCredentialsFile()
     }`
   );
 

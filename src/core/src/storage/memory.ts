@@ -25,20 +25,24 @@ export class MemoryStorage implements Storage {
       is_active: true,
       metadata,
     };
-    this.sessions.set(session.id, session);
+    // Copied in and out, as a database would: a caller editing what it was
+    // given must not edit what is stored.
+    this.sessions.set(session.id, structuredClone(session));
     return session;
   }
 
   async getSession(sessionId: string, userId: string): Promise<StoredSession | null> {
     const session = this.sessions.get(sessionId);
     if (!session || session.user_id !== userId) return null;
-    return session;
+    return structuredClone(session);
   }
 
   async getSessions(userId: string, mode?: string): Promise<StoredSession[]> {
     const all = Array.from(this.sessions.values())
       .filter((s) => s.user_id === userId)
-      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+      .reverse() // newest first even within one millisecond; the sort is stable
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+      .map((s) => structuredClone(s));
 
     if (mode) {
       return all.filter((s) => s.metadata?.mode === mode);
@@ -55,8 +59,8 @@ export class MemoryStorage implements Storage {
     if (!session || session.user_id !== userId) {
       throw new Error("Session not found");
     }
-    session.metadata = metadata;
-    return session;
+    session.metadata = structuredClone(metadata);
+    return structuredClone(session);
   }
 
   async deleteSession(sessionId: string, userId: string): Promise<void> {
@@ -71,7 +75,9 @@ export class MemoryStorage implements Storage {
   // Messages
 
   async getMessages(sessionId: string, userId: string): Promise<StoredMessage[]> {
-    return (this.messages.get(sessionId) || []).filter((m) => m.user_id === userId);
+    return (this.messages.get(sessionId) || [])
+      .filter((m) => m.user_id === userId)
+      .map((m) => ({ ...m }));
   }
 
   async insertMessage(
@@ -98,7 +104,7 @@ export class MemoryStorage implements Storage {
       created_at: new Date().toISOString(),
     };
     const existing = this.messages.get(sessionId) || [];
-    existing.push(message);
+    existing.push({ ...message });
     this.messages.set(sessionId, existing);
     return message;
   }
@@ -108,6 +114,8 @@ export class MemoryStorage implements Storage {
   async getSummaries(sessionId: string, userId: string): Promise<StoredSummary[]> {
     return (this.summaries.get(sessionId) || [])
       .filter((s) => s.user_id === userId)
+      .map((s) => ({ ...s }))
+      .reverse()
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   }
 
@@ -134,7 +142,7 @@ export class MemoryStorage implements Storage {
       created_at: new Date().toISOString(),
     };
     const existing = this.summaries.get(sessionId) || [];
-    existing.push(summary);
+    existing.push({ ...summary });
     this.summaries.set(sessionId, existing);
     return summary;
   }

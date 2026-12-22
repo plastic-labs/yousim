@@ -71,11 +71,12 @@ export interface Pty {
  * offline and still reach the command loop. The missing-credential error *is*
  * the path a first-time user takes.
  */
-export function launchPty(args: string[] = [], extraEnv: Record<string, string> = {}) {
+export function launchPty(args: string[] = [], extraEnv: Record<string, string> = {}, cwd?: string) {
   const { env, cleanup } = hermeticEnv(extraEnv);
 
   const proc = Bun.spawn(["python3", DRIVER, process.execPath, "--no-env-file", LAUNCHER, ...args], {
     env,
+    cwd,
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",

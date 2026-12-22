@@ -14,7 +14,7 @@ import { expect, test, describe, afterAll } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildArtifact, installArtifact } from "../../../../scripts/package";
+import { buildArtifact, installArtifact, newestSource } from "../../../../scripts/package";
 import { hermeticEnv } from "../../../../scripts/hermetic";
 
 const artifact = buildArtifact();
@@ -34,6 +34,10 @@ afterAll(() => {
 });
 
 describe("tarball shape", () => {
+  test("it was built from the current sources", () => {
+    expect(statSync(artifact.tarball).mtimeMs).toBeGreaterThanOrEqual(newestSource());
+  });
+
   test("no path escapes the package directory", () => {
     // A traversal or absolute entry is how an install writes outside its own
     // prefix. Asserted from the listing rather than after extraction, because

@@ -241,19 +241,25 @@ async function streamReply(
 ): Promise<Response> {
   let next = await chunks.next();
   let text = "";
+  let cancelled = false;
   const stream = new ReadableStream({
+    cancel() {
+      cancelled = true;
+    },
     async start(controller) {
       try {
         while (!next.done) {
+          if (cancelled) return void (await chunks.return(undefined)); // stops the model call
           const chunk = next.value.split(STREAM_ERROR).join(""); // ours alone
           text += chunk;
           controller.enqueue(chunk);
           next = await chunks.next();
         }
         await onComplete?.(text);
-        controller.close();
+        if (!cancelled) controller.close();
       } catch (error) {
         console.error("Error in stream:", error);
+        if (cancelled) return; // nobody left to tell
         const reason = error instanceof Error ? error.message : String(error);
         controller.enqueue(`${STREAM_ERROR}${reason}`);
         controller.close();

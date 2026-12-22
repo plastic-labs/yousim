@@ -32,6 +32,8 @@ export interface SqliteStatement {
   /** A single row, or undefined/null when the query matched nothing. */
   get(...params: SqliteParam[]): unknown;
   all(...params: SqliteParam[]): unknown[];
+  /** bun:sqlite only. node:sqlite releases statements when the database closes. */
+  finalize?(): void;
 }
 
 export interface SqliteDatabase {

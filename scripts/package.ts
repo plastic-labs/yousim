@@ -8,16 +8,19 @@
  * workspace links and no dev files. So the tests assert against the tarball.
  *
  * Run as a script it always rebuilds. Imported by a test it builds only if
- * the artifact is missing, so a `bun test` run does the work once.
+ * the artifact is missing or older than its sources, so a `bun test` run does
+ * the work at most once and never passes against a previous build.
  */
 
 import {
   copyFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   rmSync,
   readdirSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -59,6 +62,25 @@ function run(cmd: string[], cwd: string, env = process.env) {
 }
 
 /**
+ * When anything that goes into the tarball last changed.
+ *
+ * Folders count as well as files, because deleting a file only shows there.
+ */
+export function newestSource(): number {
+  const skip = new Set(["node_modules", "dist", "__tests__", ...COPIED.map((n) => join(LAUNCHER, n))]);
+  const newest = (path: string): number => {
+    const stat = lstatSync(path); // not followed: an editor may leave a dangling link
+    if (!stat.isDirectory()) return stat.mtimeMs;
+    const inside = readdirSync(path)
+      .filter((name) => !skip.has(name) && !skip.has(join(path, name)))
+      .map((name) => newest(join(path, name)));
+    return Math.max(stat.mtimeMs, ...inside);
+  };
+  const roots = ["src", "scripts", "README.md", "LICENSE", "package.json", "tsconfig.json", "bun.lock"];
+  return Math.max(...roots.map((name) => newest(join(REPO_ROOT, name))));
+}
+
+/**
  * Bundle, then pack.
  *
  * `--target node`, and the target is not incidental. Bundling collapses the
@@ -81,7 +103,8 @@ function run(cmd: string[], cwd: string, env = process.env) {
 export function buildArtifact(force = false): Artifact {
   const existing = existsSync(OUT) ? readdirSync(OUT).filter((f) => f.endsWith(".tgz")) : [];
   if (!force && existing.length === 1) {
-    return inspect(join(OUT, existing[0]!));
+    const tarball = join(OUT, existing[0]!);
+    if (statSync(tarball).mtimeMs >= newestSource()) return inspect(tarball);
   }
 
   rmSync(OUT, { recursive: true, force: true });
@@ -177,9 +200,9 @@ export interface Install {
 export function installArtifact(force = false): Install {
   const dir = join(OUT, "install");
   const bin = join(dir, "node_modules", ".bin", process.platform === "win32" ? "yousim.cmd" : "yousim");
+  const { tarball } = buildArtifact(); // a rebuild removes the old install
   if (!force && existsSync(bin)) return { dir, bin };
 
-  const { tarball } = buildArtifact();
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "host", private: true }) + "\n");

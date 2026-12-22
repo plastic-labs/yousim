@@ -1,5 +1,14 @@
 import { expect, test, afterEach } from "bun:test";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -8,6 +17,7 @@ import {
   forgetCredential,
   listCredentials,
   credentialsPath,
+  describeCredentialsFile,
   useConnectedAccount,
 } from "../credentials";
 import { createModelInstance, resolveProvider, setCredentialResolver } from "../model";
@@ -61,11 +71,33 @@ test("a saved credential round-trips", () => {
   expect(loadCredential("openrouter")).toBe("sk-or-secret");
 });
 
-test("the credentials file is 0600, not world-readable", () => {
+const windows = process.platform === "win32";
+
+test.skipIf(windows)("the credentials file is 0600, even if it already existed wider", () => {
   isolate();
+  const mode = () => statSync(credentialsPath()).mode & 0o777;
   saveCredential("openrouter", "sk-or-secret");
-  const mode = statSync(credentialsPath()).mode & 0o777;
-  expect(mode).toBe(0o600);
+  expect(mode()).toBe(0o600);
+  chmodSync(credentialsPath(), 0o644);
+  saveCredential("openrouter", "sk-or-secret");
+  expect(mode()).toBe(0o600);
+});
+
+test("0600 is only claimed where file modes exist", () => {
+  isolate();
+  expect(describeCredentialsFile().includes("0600")).toBe(!windows);
+});
+
+// Creating a symlink on Windows needs a privilege most accounts do not have.
+test.skipIf(windows)("a symlinked credentials file is written through, not replaced", () => {
+  isolate();
+  const target = join(home!, "elsewhere.json");
+  writeFileSync(target, "{}", { mode: 0o644 });
+  symlinkSync(target, credentialsPath());
+  saveCredential("openrouter", "sk-or-secret");
+  expect(lstatSync(credentialsPath()).isSymbolicLink()).toBe(true);
+  expect(readFileSync(target, "utf8")).toContain("sk-or-secret");
+  expect(statSync(target).mode & 0o777).toBe(0o600);
 });
 
 test("env wins over a stored key, so overrides need no disconnect", () => {
@@ -90,12 +122,88 @@ test("forget removes only the named provider", () => {
   expect(loadCredential("other")).toBe("b");
 });
 
-test("missing or corrupt store reads as empty rather than throwing", () => {
+test("missing or corrupt store reads as empty, and can be saved over", () => {
   isolate();
   expect(loadCredential("openrouter")).toBeUndefined();
   expect(listCredentials()).toEqual([]);
-  Bun.write(credentialsPath(), "{ not json");
-  expect(loadCredential("openrouter")).toBeUndefined();
+  for (const bad of ["{ not json", "", "null", "[1]", '"text"', '{"openrouter":null}', '{"openrouter":"sk"}']) {
+    writeFileSync(credentialsPath(), bad);
+    expect(loadCredential("openrouter")).toBeUndefined();
+    expect(listCredentials()).toEqual([]);
+    saveCredential("openrouter", "fresh");
+    expect(loadCredential("openrouter")).toBe("fresh");
+  }
+});
+
+/**
+ * The keychain, with a script standing in for macOS's `security`.
+ *
+ * In a child whose PATH holds nothing but the script, so the real one cannot be
+ * found: this suite has overwritten a live key in a login keychain before.
+ */
+test.skipIf(process.platform !== "darwin")("keychain outcomes", () => {
+  isolate();
+  const bin = mkdtempSync(join(tmpdir(), "yousim-fakebin-"));
+  try {
+    writeFileSync(
+      join(bin, "security"),
+      `#!/bin/sh
+store="${join(bin, "stored")}"
+case "$1" in
+  -i) [ -e "${join(bin, "locked")}" ] && exit 1
+      read -r line; line=\${line##* -w ?}; printf '%s' "\${line%?}" > "$store" ;;
+  find-generic-password) [ -e "$store" ] && /bin/cat "$store" ;;
+  delete-generic-password) /bin/rm -f "$store" ;;
+esac
+`,
+      { mode: 0o755 }
+    );
+    expect(Bun.which("security", { PATH: bin })).toBe(join(bin, "security"));
+
+    const run = (code: string) => {
+      const p = Bun.spawnSync(
+        [
+          process.execPath,
+          "--no-env-file",
+          "-e",
+          `import * as c from ${JSON.stringify(join(import.meta.dir, "..", "credentials.ts"))};
+           console.log(JSON.stringify(${code}));`,
+        ],
+        { env: { PATH: bin, HOME: home!, YOUSIM_HOME: home! }, stderr: "pipe" }
+      );
+      expect(p.stderr.toString()).toBe("");
+      return JSON.parse(p.stdout.toString());
+    };
+
+    // Accepted: the secret is in the keychain and not in the file as well.
+    expect(run(`[c.saveCredential("openrouter", "first"), c.loadCredential("openrouter")]`)).toEqual([
+      "keychain",
+      "first",
+    ]);
+    expect(readFileSync(credentialsPath(), "utf8")).not.toContain("first");
+
+    // Refused, as when it is locked: the file takes over, and the older key the
+    // keychain still holds does not win over the one just saved.
+    writeFileSync(join(bin, "locked"), "");
+    expect(run(`[c.saveCredential("openrouter", "second"), c.loadCredential("openrouter")]`)).toEqual([
+      "file",
+      "second",
+    ]);
+
+    // Forgetting clears both, or the old key would come back.
+    expect(run(`[c.forgetCredential("openrouter"), c.loadCredential("openrouter") ?? null]`)).toEqual([
+      null,
+      null,
+    ]);
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+test("an entry with an unusable date still lists", () => {
+  isolate();
+  writeFileSync(credentialsPath(), '{"openrouter":{"key":"k","connected_at":5}}');
+  expect(listCredentials()).toEqual([{ provider: "openrouter", connected_at: "", storage: "file" }]);
 });
 
 test("the key itself is never included in a listing", () => {

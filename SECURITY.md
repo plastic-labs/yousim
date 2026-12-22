@@ -67,7 +67,8 @@ Roughly, anything that lets someone other than you influence what `yousim`
 does with your credential, your data, or your machine:
 
 - **Credential handling.** The connected key belongs in the macOS Keychain, or
-  in a `0600` file at `<configHome>/credentials.json` — never in
+  in a `0600` file at `<configHome>/credentials.json` (Windows has no file
+  modes, so there it has whatever access its folder gives) — never in
   `config.json`, never in `argv`, never in a log line, and never in the
   published artifact.
 - **The untrusted current directory.** `yousim` is expected to be safe to run

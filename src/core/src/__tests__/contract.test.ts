@@ -7,7 +7,6 @@ import {
   GaslitClaude,
   Simulator,
 } from "../contract";
-import { MemoryStorage } from "../storage/memory";
 
 test("contract exposes a version", () => {
   expect(CONTRACT_VERSION).toBe("0.1.0");
@@ -74,24 +73,6 @@ test("agents are constructible from the contract surface", () => {
   expect(sim.getSystemPrompt()).toContain("simulat");
 });
 
-test("storage round-trips a session with messages and a summary", async () => {
-  const s = new MemoryStorage();
-  const session = await s.createSession("u1", { name: "alice" });
-  await s.insertMessage(session.id, "u1", "hello", true);
-  await s.insertMessage(session.id, "u1", "world", false);
-  await s.insertSummary(session.id, "u1", "a summary");
-
-  const msgs = await s.getMessages(session.id, "u1");
-  expect(msgs.map((m) => m.content)).toEqual(["hello", "world"]);
-  expect(msgs[0].is_user).toBe(true);
-  expect(msgs[1].is_user).toBe(false);
-
-  const latest = await s.getLatestSummary(session.id, "u1");
-  expect(latest?.content).toBe("a summary");
-
-  expect(await s.getMessages(session.id, "other-user")).toHaveLength(0);
-});
-
 /**
  * Platform modules the stable surface must never reach, at any depth.
  *
@@ -150,7 +131,7 @@ function bundle(entry: string): Promise<BundleResult> {
   if (cached) return cached;
 
   const promise = (async (): Promise<BundleResult> => {
-    const { join, dirname } = await import("node:path");
+    const { join, dirname, relative, sep } = await import("node:path");
     const root = dirname(import.meta.dir); // src/core/src
     const banned: string[] = [];
 
@@ -163,7 +144,8 @@ function bundle(entry: string): Promise<BundleResult> {
           name: "ban-platform-modules",
           setup(b) {
             b.onResolve({ filter: BANNED }, (args) => {
-              banned.push(`${args.path} <- ${args.importer.replace(root + "/", "")}`);
+              const importer = relative(root, args.importer).split(sep).join("/");
+              banned.push(`${args.path} <- ${importer}`);
               // Marked external so the build completes and reports EVERY
               // offender rather than stopping at the first.
               return { path: args.path, external: true };

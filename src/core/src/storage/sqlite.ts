@@ -3,7 +3,7 @@
 // relative import bypasses `exports` entirely and would pin one binding.
 // See ./driver.ts for the whole story; nothing below branches on the runtime.
 import { SqliteDatabase, SQLITE_DRIVER } from "@yousim/core/storage/driver";
-import type { SqliteDatabase as SqliteDatabaseHandle } from "./driver";
+import type { SqliteDatabase as SqliteDatabaseHandle, SqliteStatement } from "./driver";
 import fs from "fs";
 import path from "path";
 import { dataHome } from "../config";
@@ -34,6 +34,8 @@ export function resolveDbPath(explicit?: string): string {
  */
 export class SqliteStorage implements Storage {
   private db: SqliteDatabaseHandle;
+  /** One per SQL text, kept so close() can release them. */
+  private statements = new Map<string, SqliteStatement>();
   readonly path: string;
 
   /**
@@ -63,13 +65,28 @@ export class SqliteStorage implements Storage {
         // -wal/-shm may not exist yet; the main file is created by the open above
       }
     }
-    this.db.exec("PRAGMA journal_mode = WAL;");
-    this.db.exec("PRAGMA foreign_keys = ON;");
-    this.migrate();
+    try {
+      this.db.exec("PRAGMA journal_mode = WAL;");
+      this.db.exec("PRAGMA foreign_keys = ON;");
+      this.migrate();
+    } catch (error) {
+      this.close(); // nobody gets a reference to close it with
+      throw error;
+    }
+  }
+
+  private prepare(sql: string): SqliteStatement {
+    let statement = this.statements.get(sql);
+    if (!statement) this.statements.set(sql, (statement = this.db.prepare(sql)));
+    return statement;
   }
 
   /** Close the handle. WAL means an unclean exit still leaves a valid file. */
   close() {
+    // bun:sqlite keeps the file open while any statement is alive, and Windows
+    // will not delete or move an open file. node:sqlite releases them itself.
+    for (const statement of this.statements.values()) statement.finalize?.();
+    this.statements.clear();
     this.db.close();
   }
 
@@ -77,7 +94,7 @@ export class SqliteStorage implements Storage {
     // `prepare`, not bun:sqlite's `query`: the latter is a Bun-only statement
     // cache with no node:sqlite counterpart, and every other call site here
     // already uses `prepare`.
-    const current = (this.db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
+    const current = (this.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
     if (current > SCHEMA_VERSION) {
       throw new Error(
         `Database at ${this.path} has schema v${current}, but this build only ` +
@@ -143,18 +160,16 @@ export class SqliteStorage implements Storage {
     //
     // OR IGNORE rather than an upsert: an owner that already exists keeps the
     // name it was given.
-    this.db.prepare("INSERT OR IGNORE INTO users (id) VALUES (?)").run(userId);
+    this.prepare("INSERT OR IGNORE INTO users (id) VALUES (?)").run(userId);
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
-    this.db
-      .prepare("INSERT INTO sessions (id, user_id, created_at, is_active, metadata) VALUES (?, ?, ?, 1, ?)")
+    this.prepare("INSERT INTO sessions (id, user_id, created_at, is_active, metadata) VALUES (?, ?, ?, 1, ?)")
       .run(id, userId, now, JSON.stringify(metadata));
     return { id, user_id: userId, created_at: now, is_active: true, metadata };
   }
 
   async getSession(sessionId: string, userId: string): Promise<StoredSession | null> {
-    const row = this.db
-      .prepare("SELECT * FROM sessions WHERE id = ? AND user_id = ?")
+    const row = this.prepare("SELECT * FROM sessions WHERE id = ? AND user_id = ?")
       .get(sessionId, userId) as any;
     if (!row) return null;
     return this.toSession(row);
@@ -163,12 +178,10 @@ export class SqliteStorage implements Storage {
   async getSessions(userId: string, mode?: string): Promise<StoredSession[]> {
     let rows: any[];
     if (mode) {
-      rows = this.db
-        .prepare("SELECT * FROM sessions WHERE user_id = ? AND json_extract(metadata, '$.mode') = ? ORDER BY created_at DESC")
+      rows = this.prepare("SELECT * FROM sessions WHERE user_id = ? AND json_extract(metadata, '$.mode') = ? ORDER BY created_at DESC, rowid DESC")
         .all(userId, mode);
     } else {
-      rows = this.db
-        .prepare("SELECT * FROM sessions WHERE user_id = ? ORDER BY created_at DESC")
+      rows = this.prepare("SELECT * FROM sessions WHERE user_id = ? ORDER BY created_at DESC, rowid DESC")
         .all(userId);
     }
     return rows.map((r) => this.toSession(r));
@@ -179,8 +192,7 @@ export class SqliteStorage implements Storage {
     userId: string,
     metadata: Record<string, any>
   ): Promise<StoredSession> {
-    this.db
-      .prepare("UPDATE sessions SET metadata = ? WHERE id = ? AND user_id = ?")
+    this.prepare("UPDATE sessions SET metadata = ? WHERE id = ? AND user_id = ?")
       .run(JSON.stringify(metadata), sessionId, userId);
     const session = await this.getSession(sessionId, userId);
     if (!session) throw new Error("Session not found");
@@ -188,16 +200,15 @@ export class SqliteStorage implements Storage {
   }
 
   async deleteSession(sessionId: string, userId: string): Promise<void> {
-    this.db.prepare("DELETE FROM messages WHERE session_id = ? AND user_id = ?").run(sessionId, userId);
-    this.db.prepare("DELETE FROM summaries WHERE session_id = ? AND user_id = ?").run(sessionId, userId);
-    this.db.prepare("DELETE FROM sessions WHERE id = ? AND user_id = ?").run(sessionId, userId);
+    this.prepare("DELETE FROM messages WHERE session_id = ? AND user_id = ?").run(sessionId, userId);
+    this.prepare("DELETE FROM summaries WHERE session_id = ? AND user_id = ?").run(sessionId, userId);
+    this.prepare("DELETE FROM sessions WHERE id = ? AND user_id = ?").run(sessionId, userId);
   }
 
   // Messages
 
   async getMessages(sessionId: string, userId: string): Promise<StoredMessage[]> {
-    const rows = this.db
-      .prepare("SELECT * FROM messages WHERE session_id = ? AND user_id = ? ORDER BY created_at ASC")
+    const rows = this.prepare("SELECT * FROM messages WHERE session_id = ? AND user_id = ? ORDER BY created_at ASC, rowid ASC")
       .all(sessionId, userId) as any[];
     return rows.map((r) => this.toMessage(r));
   }
@@ -219,8 +230,7 @@ export class SqliteStorage implements Storage {
     }
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
-    this.db
-      .prepare("INSERT INTO messages (id, session_id, user_id, content, is_user, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    this.prepare("INSERT INTO messages (id, session_id, user_id, content, is_user, created_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(id, sessionId, userId, content, isUser ? 1 : 0, now);
     return { id, session_id: sessionId, user_id: userId, content, is_user: isUser, created_at: now };
   }
@@ -228,15 +238,13 @@ export class SqliteStorage implements Storage {
   // Summaries
 
   async getSummaries(sessionId: string, userId: string): Promise<StoredSummary[]> {
-    const rows = this.db
-      .prepare("SELECT * FROM summaries WHERE session_id = ? AND user_id = ? ORDER BY created_at DESC")
+    const rows = this.prepare("SELECT * FROM summaries WHERE session_id = ? AND user_id = ? ORDER BY created_at DESC, rowid DESC")
       .all(sessionId, userId) as any[];
     return rows.map((r) => this.toSummary(r));
   }
 
   async getLatestSummary(sessionId: string, userId: string): Promise<StoredSummary | null> {
-    const row = this.db
-      .prepare("SELECT * FROM summaries WHERE session_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1")
+    const row = this.prepare("SELECT * FROM summaries WHERE session_id = ? AND user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1")
       .get(sessionId, userId) as any;
     if (!row) return null;
     return this.toSummary(row);
@@ -254,8 +262,7 @@ export class SqliteStorage implements Storage {
     }
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
-    this.db
-      .prepare("INSERT INTO summaries (id, session_id, user_id, content, created_at) VALUES (?, ?, ?, ?, ?)")
+    this.prepare("INSERT INTO summaries (id, session_id, user_id, content, created_at) VALUES (?, ?, ?, ?, ?)")
       .run(id, sessionId, userId, content, now);
     return { id, session_id: sessionId, user_id: userId, content, created_at: now };
   }
@@ -263,8 +270,7 @@ export class SqliteStorage implements Storage {
   // Users
 
   async upsertUser(id: string, name: string): Promise<{ id: string }> {
-    this.db
-      .prepare("INSERT INTO users (id, name) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name")
+    this.prepare("INSERT INTO users (id, name) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name")
       .run(id, name);
     return { id };
   }
