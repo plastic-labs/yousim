@@ -51,8 +51,14 @@ export interface Pty {
   expect(pattern: RegExp, timeoutMs?: number): Promise<void>;
   /** Type a line, as a user would. */
   send(line: string): void;
+  /** Send exactly these keystrokes, with no Enter. */
+  type(keys: string): void;
   /** Everything seen so far, ANSI-stripped. */
   transcript(): string;
+  /** The same, with the escapes left in. */
+  raw(): string;
+  /** Resolves when the process ends by itself. */
+  exited: Promise<number>;
   /** Stop the process and resolve its exit code. */
   close(): Promise<number | null>;
 }
@@ -76,6 +82,7 @@ export function launchPty(args: string[] = [], extraEnv: Record<string, string> 
   });
 
   let buffer = "";
+  let raw = "";
   let closed = false;
 
   // Drain continuously rather than on demand. `script` relays a pty, so a
@@ -91,7 +98,10 @@ export function launchPty(args: string[] = [], extraEnv: Record<string, string> 
     for (;;) {
       const { done, value } = await reader.read();
       if (done) return;
-      if (value) buffer += stripAnsi(decoder.decode(value, { stream: true }));
+      if (!value) continue;
+      const text = decoder.decode(value, { stream: true });
+      raw += text;
+      buffer += stripAnsi(text);
     }
   };
   const drain = Promise.all([pump(proc.stdout), pump(proc.stderr)]).catch(() => {
@@ -100,9 +110,15 @@ export function launchPty(args: string[] = [], extraEnv: Record<string, string> 
 
   const pty: Pty = {
     transcript: () => buffer,
+    raw: () => raw,
+    exited: proc.exited,
 
     send(line) {
-      proc.stdin.write(`${line}\n`);
+      pty.type(`${line}\n`);
+    },
+
+    type(keys) {
+      proc.stdin.write(keys);
       proc.stdin.flush();
     },
 

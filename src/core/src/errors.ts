@@ -49,5 +49,9 @@ export function explainProviderError(err: unknown): string {
     return "The provider returned a server error. Usually transient — try again.";
   }
 
+  if (/^terminated\b|ECONNRESET|socket connection was closed/i.test(body)) {
+    return "The connection to the provider dropped. Try again.";
+  }
+
   return e?.message || "The provider call failed for an unknown reason.";
 }

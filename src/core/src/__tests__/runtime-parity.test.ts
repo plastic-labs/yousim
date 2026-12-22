@@ -147,19 +147,17 @@ describe("the SQLite driver is chosen by the runtime, not by the code", () => {
 
     expect(underBun.runtime).toBe("bun");
     expect(underBun.driver).toBe("bun:sqlite");
-    // Read off the constructor, so this is the class that was really bound
-    // rather than the label the driver file claims.
-    expect(underBun.ctor).toBe("Database");
+    // The class that was really bound, rather than the label the driver file claims.
+    expect(underBun.boundToBuiltin).toBe(true);
 
     expect(underNode.runtime).toBe("node");
     expect(underNode.driver).toBe("node:sqlite");
-    expect(underNode.ctor).toBe("DatabaseSync");
+    expect(underNode.boundToBuiltin).toBe(true);
 
     // The assertion that catches a broken `exports` map. A misspelled
     // condition, or a map that lost its "bun" branch, sends both runtimes to
     // "default" — and every other test in this repo still passes.
     expect(underNode.driver).not.toBe(underBun.driver);
-    expect(underNode.ctor).not.toBe(underBun.ctor);
   });
 });
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { api } from './api';
+import { api, readReply } from './api';
 import { terminalConfig, simCommands, metaCommands, keyHints } from './config';
 import './index.css';
 
@@ -43,24 +43,6 @@ const App: React.FC = () => {
       ...prev.filter((msg) => msg.content),
       { id: makeId(), content, is_user: false, kind: 'error' },
     ]);
-  };
-
-  const streamReader = async (
-    reader: ReadableStreamDefaultReader<string>,
-    onChunk: (chunk: string) => void
-  ) => {
-    let acc = '';
-    while (true) {
-      const { value, done } = await reader.read().catch(() => {
-        throw new Error('The response was cut short. The yousim server log has the reason.');
-      });
-      if (done) break;
-      if (value) {
-        acc += value;
-        onChunk(value);
-      }
-    }
-    return acc;
   };
 
   useEffect(() => {
@@ -217,7 +199,7 @@ const App: React.FC = () => {
       });
 
       const reader = await api.streamManual(sessionId, commandText);
-      await streamReader(reader, (chunk) => updateMessage(assistantId, chunk));
+      await readReply(reader, (chunk) => updateMessage(assistantId, chunk));
     };
 
     try {
@@ -231,7 +213,7 @@ const App: React.FC = () => {
         });
 
         const reader = await api.streamAuto(sessionId);
-        const gaslitCommand = await streamReader(reader, (chunk) =>
+        const gaslitCommand = await readReply(reader, (chunk) =>
           updateMessage(autoId, chunk)
         );
 

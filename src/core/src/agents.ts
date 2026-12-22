@@ -41,9 +41,14 @@ async function* streamFromModel(
   const stream = await streamText(streamConfig);
 
   let produced = false;
-  for await (const chunk of stream.textStream) {
-    produced = true;
-    yield chunk;
+  try {
+    for await (const chunk of stream.textStream) {
+      produced = true;
+      yield chunk;
+    }
+  } catch (error) {
+    // A dropped connection throws here instead of reaching onError.
+    captured ??= error;
   }
 
   if (captured && !produced) {

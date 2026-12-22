@@ -110,22 +110,48 @@ const PASTE_SETTLE_MS = 200;
  * A blank line only ends it once input goes quiet, because the blank lines
  * between a paste's paragraphs arrive with more text right behind them. The last
  * paragraph may have no newline yet, in which case it is still in `rl.line`.
+ *
+ * A pause can fall between paragraphs too, on a slow connection. Bracketed paste
+ * asks the terminal to mark where a paste starts and stops, which settles it; the
+ * pause alone is the fallback for terminals that do not.
  */
 function readPaste(rl: readline.Interface): Promise<string> {
   return new Promise((resolve) => {
     const lines: string[] = [];
     let settle: ReturnType<typeof setTimeout> | undefined;
-    const onLine = (raw: string) => {
+    let pasting = false;
+    const onKey = (_text: unknown, key?: { name?: string }) => {
+      if (key?.name === "paste-start") pasting = true;
+      if (key?.name === "paste-end") {
+        pasting = false;
+        settleIfBlank(); // the pause after a final blank line may be over already
+      }
+    };
+    const stop = () => {
       clearTimeout(settle);
+      rl.off("line", onLine);
+      rl.off("close", stop);
+      process.stdin.off("keypress", onKey);
+      process.stdout.write("\x1b[?2004l");
+    };
+    const onLine = (raw: string) => {
       lines.push(raw.trim());
-      if (lines[lines.length - 1]) return;
+      settleIfBlank();
+    };
+    const settleIfBlank = () => {
+      clearTimeout(settle);
+      if (lines[lines.length - 1] !== "") return;
       settle = setTimeout(() => {
-        if (rl.line) return;
-        rl.off("line", onLine);
+        if (pasting || rl.line) return;
+        stop();
         resolve(lines.join("\n").trim());
       }, PASTE_SETTLE_MS);
     };
     rl.on("line", onLine);
+    // Without this, quitting mid-paste let the timer ask a closed prompt.
+    rl.on("close", stop);
+    process.stdin.on("keypress", onKey);
+    process.stdout.write("\x1b[?2004h");
     rl.setPrompt("");
     rl.prompt();
   });

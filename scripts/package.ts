@@ -44,6 +44,9 @@ export interface Artifact {
   listing: string;
 }
 
+// On Windows npm is `npm.cmd`, which a bare "npm" does not reliably spawn.
+const NPM = Bun.which("npm") ?? "npm";
+
 function run(cmd: string[], cwd: string, env = process.env) {
   const p = Bun.spawnSync(cmd, { cwd, env, stdout: "pipe", stderr: "pipe" });
   if (p.exitCode !== 0) {
@@ -134,7 +137,7 @@ export function buildArtifact(force = false): Artifact {
   // A run-local --cache because packing must not depend on, or write to, the
   // machine's npm cache. That is the same hermetic rule the tests follow, and
   // it is also what makes this work on a locked-down CI runner.
-  run(["npm", "pack", "--pack-destination", OUT, "--cache", join(OUT, "npm-cache")], LAUNCHER);
+  run([NPM, "pack", "--pack-destination", OUT, "--cache", join(OUT, "npm-cache")], LAUNCHER);
 
   const packed = readdirSync(OUT).filter((f) => f.endsWith(".tgz"));
   if (packed.length !== 1) throw new Error(`expected one tarball in ${OUT}, got ${packed.length}`);
@@ -183,7 +186,7 @@ export function installArtifact(force = false): Install {
 
   run(
     [
-      "npm",
+      NPM,
       "install",
       "--offline",
       "--no-audit",

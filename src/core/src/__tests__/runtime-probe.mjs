@@ -47,10 +47,11 @@ if (mode === "report") {
     // identical in both runs, so a difference here can only have come from
     // the conditional `exports` entry.
     driver: SQLITE_DRIVER,
-    // And the class actually bound, read off the constructor rather than
-    // taken on trust from the string above — a driver file that exported the
-    // wrong label would still be caught here.
-    ctor: SqliteDatabase.name,
+    // And the class actually bound, compared with the builtin's own rather than
+    // taken on trust from the string above. By identity, not by name: Node 26.15
+    // renamed the class behind `DatabaseSync` to "Database".
+    boundToBuiltin:
+      SqliteDatabase === (await import(SQLITE_DRIVER))[runtime === "bun" ? "Database" : "DatabaseSync"],
   });
 } else if (mode === "read") {
   const db = new SqliteDatabase(dbPath);
