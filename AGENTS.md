@@ -374,7 +374,7 @@ falls back to the argv form rather than being stored wrong.
 
 On load, a key in the file wins over the keychain. It is only there because the
 keychain refused the latest save, so what the keychain still holds is older.
-`forgetCredential()` returns false when the keychain keeps the key, and leaves it
+`forgetCredential()` returns false when the keychain may still hold the key, and leaves it
 listed.
 
 `connectedProvider()` lives here rather than in the CLI so that `yousim config`

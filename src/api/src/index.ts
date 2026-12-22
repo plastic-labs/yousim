@@ -259,8 +259,9 @@ async function streamReply(
         await onComplete?.(text);
         if (!cancelled) controller.close();
       } catch (error) {
-        if (cancelled || signal.aborted) return; // nobody left to tell
-        console.error("Error in stream:", error);
+        if (error !== signal.reason) console.error("Error in stream:", error);
+        if (cancelled) return; // nobody left to tell
+        if (signal.aborted) return controller.error(error);
         const reason = error instanceof Error ? error.message : String(error);
         controller.enqueue(`${STREAM_ERROR}${reason}`);
         controller.close();
@@ -272,7 +273,7 @@ async function streamReply(
 
 /** A request the client gave up on ends in an error too, but not one to report. */
 function logFailure(where: string, error: unknown, request: Request) {
-  if (!request.signal.aborted) console.error(`Error in ${where}:`, error);
+  if (error !== request.signal.reason) console.error(`Error in ${where}:`, error);
 }
 
 /**
@@ -318,6 +319,9 @@ export const createApp = (opts?: AppOptions) => {
   const app = new Elysia(IS_BUN ? {} : { adapter: node() })
     .use(cors({ origin: allowedOrigin }))
     .onRequest(({ request }) => {
+      // Node's adapter starts watching for a client that leaves only when this is
+      // first read, so one that left during a slow storage call went unnoticed.
+      void request.signal;
       // DNS rebinding: a hostile domain re-pointed at 127.0.0.1 is same-origin to
       // the browser, so CORS never applies and its page could read every session.
       // Whatever the bind address: a container listens on 0.0.0.0 and is still

@@ -171,8 +171,8 @@ export function loadCredential(provider: string, envVar?: string): string | unde
 }
 
 /**
- * False when the keychain still holds the key. It then stays listed, because
- * it is still used and `disconnect` has to be able to find it again.
+ * False when the keychain may still hold the key. It then stays listed, because
+ * it would still be used and `disconnect` has to be able to find it again.
  */
 export function forgetCredential(provider: string): boolean {
   const store = readFileStore();

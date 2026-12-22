@@ -14,7 +14,7 @@
  * claim about a real socket and nothing else can prove it.
  */
 
-import { expect, test, describe, beforeAll, afterAll } from "bun:test";
+import { expect, test, describe, beforeAll, afterAll, spyOn } from "bun:test";
 import { mkdtempSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { connect } from "node:net";
@@ -574,6 +574,38 @@ describe("model calls", () => {
       expect((await fetch(`${base}/sessions`)).ok).toBe(true);
     }, command?.());
   }, 120_000);
+
+  test("a client leaving hides neither a real error nor the end of the reply", async () => {
+    const fake = startFakeProvider();
+    const saved = { PROVIDER: process.env.PROVIDER, OPENAI_BASE_URL: process.env.OPENAI_BASE_URL, OPENAI_API_KEY: process.env.OPENAI_API_KEY };
+    Object.assign(process.env, { PROVIDER: "openai", OPENAI_BASE_URL: fake.url, OPENAI_API_KEY: "not-a-real-key" });
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const storage = new MemoryStorage();
+      const { id } = await storage.createSession("local");
+      const page = new AbortController();
+      const ask = () =>
+        createApp({ storage: () => storage }).handle(
+          new Request(url("/manual"), {
+            ...json({ session_id: id, command: "hi" }),
+            signal: page.signal,
+          })
+        );
+      fake.failMidway = "stall";
+      const res = await ask();
+      page.abort();
+      await expect(res.text()).rejects.toThrow(/abort/i);
+      expect(log).not.toHaveBeenCalled();
+
+      storage.getMessages = () => Promise.reject(new Error("disk full"));
+      await ask();
+      expect(String(log.mock.calls)).toContain("disk full");
+    } finally {
+      log.mockRestore();
+      fake.stop();
+      for (const [k, v] of Object.entries(saved)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+    }
+  }, 10_000);
 
   test("/identity cannot be triggered by another site", async () => {
     await withAccount(async (base, fake) => {

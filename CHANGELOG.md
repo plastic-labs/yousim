@@ -116,6 +116,7 @@ Package version `0.1.0`. Contract version `0.1.0`.
 - **An empty reply is reported as an error** instead of being saved as a blank turn.
 - **Stopping a reply stops the model.** Ctrl-C in the CLI, or closing the page or
   dropping any API request, left the provider generating a reply nobody would see.
+  Leaving `/constructor` while it writes the summary keeps the turn, not the summary.
 - **`yousim disconnect` no longer claims success when the keychain kept the key.**
   It says so, exits with 1, and can be run again.
 - **A failed model call no longer ends the constructor or chat mode.** Neither is

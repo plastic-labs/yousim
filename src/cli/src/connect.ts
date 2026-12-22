@@ -168,9 +168,9 @@ export async function disconnect(): Promise<void> {
   }
   if (!forgetCredential(PROVIDER)) {
     console.error(
-      "Not disconnected: the key is still in the macOS keychain. Unlock it and make sure\n" +
-        "YOUSIM_KEYCHAIN=0 is not set, then run `yousim disconnect` again. To revoke the key\n" +
-        "itself: https://openrouter.ai/settings/keys"
+      "Not disconnected: the key may still be in the macOS keychain. Unlock it and make\n" +
+        "sure YOUSIM_KEYCHAIN=0 is not set, then run `yousim disconnect` again. To revoke the\n" +
+        "key itself: https://openrouter.ai/settings/keys"
     );
     process.exitCode = 1;
     return;
