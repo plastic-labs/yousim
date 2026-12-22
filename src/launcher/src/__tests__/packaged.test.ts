@@ -149,6 +149,17 @@ describe("tarball shape", () => {
     expect(found).toEqual([]);
   });
 
+  test("the web UI calls the server that served it, not a baked-in address", () => {
+    // Vite inlines VITE_API_URL from the developer's .env. With one set, the
+    // published UI only worked on the port that developer happened to use.
+    // Bites only on a machine whose .env sets it, which is the machine that
+    // would publish the bad build.
+    const baked = artifact.entries
+      .filter((e) => e.startsWith("public/assets/") && e.endsWith(".js"))
+      .filter((e) => /https?:\/\/(localhost|127\.0\.0\.1)/.test(readFileSync(join(extract(), e), "utf8")));
+    expect(baked).toEqual([]);
+  });
+
   test("`yousim` is the only publishable package in the workspace", () => {
     // The decision: one unscoped package ships, and it inlines the rest. If a
     // workspace package loses `private`, `npm publish -w` will happily upload

@@ -44,8 +44,8 @@ export interface Artifact {
   listing: string;
 }
 
-function run(cmd: string[], cwd: string) {
-  const p = Bun.spawnSync(cmd, { cwd, stdout: "pipe", stderr: "pipe" });
+function run(cmd: string[], cwd: string, env = process.env) {
+  const p = Bun.spawnSync(cmd, { cwd, env, stdout: "pipe", stderr: "pipe" });
   if (p.exitCode !== 0) {
     throw new Error(
       `${cmd.join(" ")} failed in ${cwd} (exit ${p.exitCode})\n` +
@@ -88,7 +88,11 @@ export function buildArtifact(force = false): Artifact {
 
   // The web assets have to exist before the launcher is packed, because the
   // server serves them from inside the package.
-  run([process.execPath, "run", "build"], WEB);
+  //
+  // VITE_API_URL is blanked because Vite also reads the developer's .env and
+  // bakes the value in: a published UI would call that address, not the server
+  // that served it. A variable already in the environment beats the file.
+  run([process.execPath, "run", "build"], WEB, { ...process.env, VITE_API_URL: "" });
 
   // Real files, not a symlink into src/web/dist. npm silently drops symlinks
   // when packing, so a link here publishes a package whose `public/` is simply

@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { spawnSync } from "node:child_process";
 import { configHome } from "./config";
-import type { Provider } from "./model";
+import { setCredentialResolver, type Provider } from "./model";
 
 /**
  * Where a locally-connected API key lives.
@@ -179,6 +179,17 @@ export function forgetCredential(provider: string) {
  */
 export function connectedProvider(): Provider | undefined {
   return listCredentials()[0]?.provider as Provider | undefined;
+}
+
+/**
+ * Let model calls fall back to the account linked with `yousim connect`: both
+ * which provider it is for and its key. Env still wins over either.
+ *
+ * Every local entry point calls this one function. The server once had neither
+ * half, so it asked for an Anthropic key from someone who had just connected.
+ */
+export function useConnectedAccount() {
+  setCredentialResolver((provider) => loadCredential(provider), connectedProvider);
 }
 
 export function listCredentials(): { provider: string; connected_at: string; storage: "keychain" | "file" }[] {

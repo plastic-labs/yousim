@@ -80,6 +80,23 @@ Package version `0.1.0`. Contract version `0.1.0`.
   misconfigured.
 - **Storage ownership guard**: writing a message into a session belonging to
   another `userId` now fails instead of silently orphaning the data.
+- **`yousim server` uses the account you connected.** It ignored both the
+  provider and the key saved by `yousim connect`, and asked for an Anthropic key.
+  As in the CLI, a connected account is now used even when another provider's key
+  is exported; set `PROVIDER` to choose.
+- **The web UI says why a reply failed** instead of showing a blank one.
+- **The published web UI works on any port.** The API address from the
+  developer's `.env` was being baked into the build.
+- The web UI's `help` lists only commands it has, and its banner shows the real
+  version.
+- **A pasted identity summary keeps every line.** Chat mode dropped all but the
+  first. Blank lines between paragraphs no longer end it.
+- **Over-long input is refused** with the limit and the actual length: 200
+  characters for a name, 32,000 for a command, message or pasted summary.
+- **`/identity` is now a `POST`.** It makes paid model calls, and as a `GET` it
+  was outside the cross-origin guard, so any open page could trigger it.
+- Retrying a first command that failed still sends the simulator its opening.
+- The session id is sanitized before it is used in an export's filename.
 - Unknown CLI flags are rejected rather than ignored.
 - The local server binds `127.0.0.1` rather than Bun's wildcard default, and
   CORS is scoped to local origins instead of reflecting any `Origin` back with

@@ -199,6 +199,10 @@ main {
   color: var(--simulator);
 }
 
+.error {
+  color: #dc322f;
+}
+
 .input-row {
   display: flex;
   align-items: center;

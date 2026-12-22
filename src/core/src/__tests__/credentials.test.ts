@@ -8,7 +8,9 @@ import {
   forgetCredential,
   listCredentials,
   credentialsPath,
+  useConnectedAccount,
 } from "../credentials";
+import { createModelInstance, resolveProvider, setCredentialResolver } from "../model";
 
 // The keychain is machine-global and cannot be isolated with YOUSIM_HOME, so
 // every test here runs against the file store only. Without that guard this
@@ -100,4 +102,27 @@ test("the key itself is never included in a listing", () => {
   isolate();
   saveCredential("openrouter", "sk-or-secret");
   expect(JSON.stringify(listCredentials())).not.toContain("sk-or-secret");
+});
+
+test("a connected account supplies both the provider and its key", () => {
+  isolate();
+  const saved = process.env.PROVIDER;
+  delete process.env.PROVIDER;
+  useConnectedAccount();
+  try {
+    // Nothing connected: the built-in default, and still no key.
+    expect(resolveProvider()).toBe("anthropic");
+    expect(() => createModelInstance()).toThrow(/No API key/);
+
+    saveCredential("openrouter", "sk-or-secret");
+    expect(resolveProvider()).toBe("openrouter");
+    expect(() => createModelInstance()).not.toThrow();
+
+    // Env still wins, and the connected key does not leak across providers.
+    process.env.PROVIDER = "groq";
+    expect(() => createModelInstance()).toThrow(/No API key for provider "groq"/);
+  } finally {
+    setCredentialResolver(() => undefined);
+    saved === undefined ? delete process.env.PROVIDER : (process.env.PROVIDER = saved);
+  }
 });

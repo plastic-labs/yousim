@@ -32,6 +32,8 @@ export interface FakeProvider {
   calls: RecordedCall[];
   /** Text the next response streams back. */
   reply: string;
+  /** HTTP status of the next response. Anything but 200 is a provider error. */
+  status: number;
   stop(): void;
 }
 
@@ -48,7 +50,7 @@ const frame = (delta: Record<string, unknown>, finish: string | null) =>
 export function startFakeProvider(): FakeProvider {
   const calls: RecordedCall[] = [];
 
-  const state = { reply: "ok." };
+  const state = { reply: "ok.", status: 200 };
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -61,6 +63,9 @@ export function startFakeProvider(): FakeProvider {
         return new Response("expected JSON", { status: 400 });
       }
       calls.push(body);
+      if (state.status !== 200) {
+        return Response.json({ error: { message: "refused" } }, { status: state.status });
+      }
 
       // Streamed rather than returned whole: `streamText` is what the agents
       // use, and a non-streaming response would exercise a path the CLI never
@@ -88,6 +93,12 @@ export function startFakeProvider(): FakeProvider {
     },
     set reply(v: string) {
       state.reply = v;
+    },
+    get status() {
+      return state.status;
+    },
+    set status(v: number) {
+      state.status = v;
     },
     stop: () => server.stop(true),
   };

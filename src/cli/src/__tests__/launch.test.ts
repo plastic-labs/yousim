@@ -12,8 +12,12 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { launchPty, ptyReason } from "./pty";
 import { fakeProviderEnv, startFakeProvider } from "./fake-provider";
+import { MAX_NAME_LENGTH } from "@yousim/core";
 
 const skip = ptyReason();
 if (skip) console.warn(`launch.test.ts: SKIPPED — ${skip}`);
@@ -142,6 +146,102 @@ describe.skipIf(!!skip)("the launch path", () => {
       }
     }
   });
+});
+
+describe.skipIf(!!skip)("a connected account", () => {
+  test("the CLI uses it with nothing in the environment", async () => {
+    const fake = startFakeProvider();
+    const home = mkdtempSync(join(tmpdir(), "yousim-account-"));
+    writeFileSync(
+      join(home, "credentials.json"),
+      JSON.stringify({ openai: { key: "not-a-real-key", connected_at: "2026-01-01T00:00:00Z" } })
+    );
+    const pty = launchPty([], { YOUSIM_HOME: home, OPENAI_BASE_URL: fake.url });
+    try {
+      fake.reply = "HEARD";
+      await pty.expect(/Enter a name:/);
+      pty.send("ada");
+      await pty.expect(/HEARD/);
+    } finally {
+      await pty.close();
+      fake.stop();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+/** Whole or refused: input is never truncated on its way to the model. */
+describe.skipIf(!!skip)("long and pasted input", () => {
+  test("a name over the limit is refused and the prompt asks again", async () => {
+    const pty = launchPty();
+    try {
+      await pty.expect(/Enter a name:/);
+      pty.send("x".repeat(MAX_NAME_LENGTH + 1));
+      await pty.expect(new RegExp(`too long: ${MAX_NAME_LENGTH + 1} characters`));
+      pty.send("ada");
+      await pty.expect(takenAsName("ada"));
+    } finally {
+      await pty.close();
+    }
+  });
+
+  test("the constructor's name prompt has the same limit", async () => {
+    const pty = launchPty([], { YOUSIM_MODE: "constructor" });
+    try {
+      await pty.expect(/What name should this identity have\?/);
+      pty.send("x".repeat(MAX_NAME_LENGTH + 1));
+      await pty.expect(new RegExp(`too long: ${MAX_NAME_LENGTH + 1} characters`));
+    } finally {
+      await pty.close();
+    }
+  });
+
+  test("every line of a pasted summary reaches the model", async () => {
+    const fake = startFakeProvider();
+    const pty = launchPty([], { YOUSIM_MODE: "chat", ...fakeProviderEnv(fake) });
+    try {
+      await pty.expect(/when done:/);
+      // One write, as a terminal delivers a paste. Line by line would pass
+      // against the version that dropped everything after the first.
+      // Paragraphs, and no newline after the last: both once ended the paste
+      // early and fed the remainder to the prompts that follow.
+      fake.reply = "HEARD";
+      pty.send("LINE-ONE\nLINE-TWO\n\nPARA-TWO\n\nPARA-THREE");
+      pty.send("");
+      await pty.expect(/Identity name:/);
+      pty.send("x".repeat(MAX_NAME_LENGTH + 1));
+      await pty.expect(/too long/);
+      pty.send("ada");
+      await pty.expect(/ada> /);
+      pty.send("hi");
+      await pty.expect(/HEARD/);
+      expect(fake.calls[0]!.messages.slice(-1)[0]!.content).toContain("LINE-ONE\nLINE-TWO\n\nPARA-TWO\n\nPARA-THREE");
+    } finally {
+      await pty.close();
+      fake.stop();
+    }
+  });
+
+  test("a pasted summary is measured as a whole, not line by line", async () => {
+    const pty = launchPty([], { YOUSIM_MODE: "chat" });
+    try {
+      await pty.expect(/Paste or type the identity summary/);
+      // Every line is well under the limit; together they are over it.
+      // Typed one at a time: pty-driver.py writes blockingly, so sending it all
+      // at once deadlocks against the terminal echo.
+      for (let i = 10; i < 43; i++) {
+        pty.send(`${i}`.padEnd(999, "y"));
+        await pty.expect(new RegExp(`${i}y{997}`));
+      }
+      pty.send("");
+      await pty.expect(/too long: 32999 characters/);
+      pty.send("a short summary");
+      pty.send("");
+      await pty.expect(/Identity name:/);
+    } finally {
+      await pty.close();
+    }
+  }, 20_000);
 });
 
 /**
