@@ -109,25 +109,29 @@ interface ChatRequest extends ManualRequest {
  * their sessions, delete them, and spend their model credit. The built frontend
  * is served from this same origin and needs no allowance at all.
  *
- * Local is not enough on its own: any other program's page on another localhost
- * port is local too. So the origin must be this server's own address, or the one
+ * Being local is not enough: any other program's page on another localhost port
+ * is local too. So the origin must be this server's own address, or the one
  * `bun run dev` names in YOUSIM_DEV_ORIGIN, where Vite serves the frontend from a
- * second port. The regex still matters: a hostile domain pointed at 127.0.0.1
- * would match its own Host header.
+ * second port. And the address must be a known one: a hostile domain re-pointed
+ * at 127.0.0.1 matches its own Host header.
  */
-const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
-
-/** Localhost or a bare IP address, neither of which DNS can re-point. */
-const LOCAL_HOST = /^(localhost|[\d.]+|\[[\da-f:]+\])(:\d+)?$/i;
-
-/** Other names this server is reached by, such as a container's: comma-separated. */
-const allowedHosts = () => (process.env.YOUSIM_ALLOWED_HOSTS ?? "").split(",").map((h) => h.trim());
-
 function allowedOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
-  if (origin === null || !LOCAL_ORIGIN.test(origin)) return false;
-  const host = request.headers.get("host") ?? new URL(request.url).host;
-  return new URL(origin).host === host || origin === process.env.YOUSIM_DEV_ORIGIN;
+  if (origin === null) return false;
+  if (origin === process.env.YOUSIM_DEV_ORIGIN) return true;
+  const host = hostOf(request);
+  return knownHost(host) && (origin === `http://${host}` || origin === `https://${host}`);
+}
+
+const hostOf = (request: Request) =>
+  (request.headers.get("host") ?? new URL(request.url).host).toLowerCase();
+
+/** Localhost or a bare IP address, neither of which DNS can re-point, or a listed name. */
+function knownHost(host: string): boolean {
+  if (/^(localhost|[\d.]+|\[[\da-f:.]+\])(:\d+)?$/.test(host)) return true;
+  const name = (h: string) => h.trim().toLowerCase().replace(/:\d+$/, "");
+  const listed = (process.env.YOUSIM_ALLOWED_HOSTS ?? "").split(",").map(name).filter(Boolean);
+  return listed.includes(name(host));
 }
 
 /**
@@ -146,8 +150,7 @@ function allowedOrigin(request: Request): boolean {
  * - A browser-initiated mutation must carry `X-YouSim-Local`, which no
  *   *simple* request can set. That turns every such request into a preflighted
  *   one, so the origin decision happens before a handler runs at all, and it
- *   still holds if `LOCAL_ORIGIN` is ever widened or a lookalike slips the
- *   regex.
+ *   still holds if the origin check is ever widened or a lookalike slips it.
  *
  * "Browser-initiated" is `Origin` or `Sec-Fetch-Site` being present; both are
  * forbidden header names, so page script cannot forge or suppress either. A
@@ -307,8 +310,7 @@ export const createApp = (opts?: AppOptions) => {
       // the browser, so CORS never applies and its page could read every session.
       // Whatever the bind address: a container listens on 0.0.0.0 and is still
       // opened as localhost. A consumer's own hostnames are its own business.
-      const host = request.headers.get("host") ?? new URL(request.url).host;
-      if (!opts && !LOCAL_HOST.test(host) && !allowedHosts().includes(host.replace(/:\d+$/, ""))) {
+      if (!opts && !knownHost(hostOf(request))) {
         return refuse(403, "Unrecognised Host header. List the name in YOUSIM_ALLOWED_HOSTS to allow it.");
       }
 

@@ -285,6 +285,8 @@ describe("cross-origin", () => {
       });
     expect((await app.handle(new Request(`${evil}/sessions`))).status).toBe(403);
     expect((await app.handle(write())).status).toBe(403);
+    // An opaque origin, as a sandboxed frame sends, is nobody's own.
+    expect((await post("/reset", undefined, { Origin: "null", "X-YouSim-Local": "1" })).status).toBe(403);
     for (const host of ["localhost", "127.0.0.1:3000", "[::1]:3000", "192.168.1.5:8080"]) {
       const res = await app.handle(new Request(`http://${host}/sessions`));
       expect({ host, status: res.status }).toEqual({ host, status: 200 });
@@ -296,8 +298,15 @@ describe("cross-origin", () => {
     process.env.HOST = "0.0.0.0";
     try {
       expect((await byName()).status).toBe(403);
-      process.env.YOUSIM_ALLOWED_HOSTS = "other, yousim";
+      process.env.YOUSIM_ALLOWED_HOSTS = "other,, YouSim:3000";
       expect((await byName()).status).toBe(200);
+      // And the page served under that name can use it, not just load.
+      const own = { Origin: "http://yousim:3000", "X-YouSim-Local": "1" };
+      const page = new Request("http://yousim:3000/reset", { method: "POST", headers: own });
+      expect((await app.handle(page)).status).toBe(200);
+      // The stray comma is not a name.
+      const blank = new Request("http://localhost:3000/sessions", { headers: { Host: "" } });
+      expect((await app.handle(blank)).status).toBe(403);
       expect((await app.handle(new Request(`${evil}/sessions`))).status).toBe(403);
       expect((await app.handle(write())).status).toBe(403);
     } finally {
@@ -568,6 +577,11 @@ describe("model calls", () => {
         mode: "chat",
       });
       expect(await chat()).toHaveLength(1);
+
+      // Until the summary it was built from changes.
+      fake.reply = "a different summary";
+      await fetch(`${base}/v1/construct/summary`, json({ session_id: source }));
+      expect(await chat()).toHaveLength(4);
     });
   }, 30_000);
 });
@@ -870,6 +884,20 @@ describe("injected storage and user resolution", () => {
   test("a consumer's storage and resolver are what the routes use", async () => {
     const store = new MemoryStorage();
     const consumer = consumerApp(store);
+
+    // On its own domain: the local server's Host check is not a consumer's.
+    const hosted = await consumer.handle(
+      new Request("https://app.example/sessions", { headers: { [USER_HEADER]: "alice" } })
+    );
+    expect(hosted.status).toBe(200);
+    // With no Host check in front, the Origin check has to know the name itself.
+    const rebound = await consumer.handle(
+      new Request("http://evil.example/reset", {
+        method: "POST",
+        headers: { [USER_HEADER]: "alice", Origin: "http://evil.example", "X-YouSim-Local": "1" },
+      })
+    );
+    expect(rebound.status).toBe(403);
 
     const reset = await as(consumer, "alice", "/reset", "POST");
     expect(reset.status).toBe(200);
