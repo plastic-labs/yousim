@@ -42,10 +42,11 @@ and none is redundant:
   port and names that one origin in `YOUSIM_DEV_ORIGIN`; do not hard-code it, since
   every Vite project uses the same port. A reverse proxy that rewrites `Host`
   trips this check, because Origin and Host no longer agree.
-- **A `Host` that is a domain name is refused** while bound to loopback. A hostile
-  domain re-pointed at `127.0.0.1` is same-origin to the browser, so CORS never
-  applies to it. Setting `HOST` to anything wider turns this off, since a container is reached by
-  whatever name its network gives it.
+- **A `Host` that is a domain name is refused**, whatever the bind address. A
+  hostile domain re-pointed at `127.0.0.1` is same-origin to the browser, so CORS
+  never applies to it. `YOUSIM_ALLOWED_HOSTS` (comma-separated) names exceptions,
+  such as a container's service name. Do not exempt `HOST=0.0.0.0`: the shipped
+  container uses it and is opened as localhost.
 - **Mutating routes are gated separately from CORS.** CORS decides who may
   *read* a response; the handler has already run by the time it withholds one.
   `POST /reset` takes no body, so it was a CORS *simple* request: any tab could

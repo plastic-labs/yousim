@@ -100,7 +100,8 @@ Package version `0.1.0`. Contract version `0.1.0`.
 - Retrying a first command that failed still sends the simulator its opening.
 - **Pages on other localhost ports can no longer use the local server.** Any of
   them could read sessions and spend model credit. Only the server's own page can.
-  A domain re-pointed at `127.0.0.1` is refused too, unless `HOST` opens the server up.
+  A domain re-pointed at `127.0.0.1` is refused too; list any other name the
+  server is reached by in `YOUSIM_ALLOWED_HOSTS`.
 - **Session metadata accepts only `name`, `insights` and `mode`.** A client could
   store its own `identity_prompt`, which later `/chat` calls followed. A `prompt`
   sent to `/chat` now applies to that request only, so send it every time or not

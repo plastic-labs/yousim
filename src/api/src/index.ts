@@ -120,6 +120,9 @@ const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 /** Localhost or a bare IP address, neither of which DNS can re-point. */
 const LOCAL_HOST = /^(localhost|[\d.]+|\[[\da-f:]+\])(:\d+)?$/i;
 
+/** Other names this server is reached by, such as a container's: comma-separated. */
+const allowedHosts = () => (process.env.YOUSIM_ALLOWED_HOSTS ?? "").split(",").map((h) => h.trim());
+
 function allowedOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
   if (origin === null || !LOCAL_ORIGIN.test(origin)) return false;
@@ -302,12 +305,11 @@ export const createApp = (opts?: AppOptions) => {
     .onRequest(({ request }) => {
       // DNS rebinding: a hostile domain re-pointed at 127.0.0.1 is same-origin to
       // the browser, so CORS never applies and its page could read every session.
-      // Only while bound to loopback, where no other name is legitimate. A server
-      // opened up with HOST, or a consumer's, may be reached by any name.
+      // Whatever the bind address: a container listens on 0.0.0.0 and is still
+      // opened as localhost. A consumer's own hostnames are its own business.
       const host = request.headers.get("host") ?? new URL(request.url).host;
-      const loopback = /^(localhost|127\.|::1$)/.test(process.env.HOST || "127.0.0.1");
-      if (!opts && loopback && !LOCAL_HOST.test(host)) {
-        return refuse(403, "Unrecognised Host header");
+      if (!opts && !LOCAL_HOST.test(host) && !allowedHosts().includes(host.replace(/:\d+$/, ""))) {
+        return refuse(403, "Unrecognised Host header. List the name in YOUSIM_ALLOWED_HOSTS to allow it.");
       }
 
       // By declared length, before any of it is read. Checked here because only

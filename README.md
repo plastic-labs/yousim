@@ -258,6 +258,7 @@ Environment variables, all optional:
 | `YOUSIM_DB`         | database path override                                     |
 | `YOUSIM_KEYCHAIN=0` | never use the macOS Keychain; use the `0600` file instead   |
 | `PORT`              | port for `yousim server` (default 3000)                    |
+| `YOUSIM_ALLOWED_HOSTS` | other hostnames `yousim server` answers to, comma-separated (default: localhost and IP addresses only) |
 
 `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are respected when set. Both collapse to
 `~/.yousim` by default, so there is one directory to back up or delete.

@@ -290,14 +290,19 @@ describe("cross-origin", () => {
       expect({ host, status: res.status }).toEqual({ host, status: 200 });
     }
 
-    // A container is reached by whatever name its network gives it, so only the
-    // Origin check is left there.
+    // A container binds 0.0.0.0 and is still opened as localhost, so a wider
+    // bind changes nothing. Only a listed name gets in.
+    const byName = () => app.handle(new Request("http://yousim:3000/sessions"));
     process.env.HOST = "0.0.0.0";
     try {
-      expect((await app.handle(new Request("http://yousim:3000/sessions"))).status).toBe(200);
+      expect((await byName()).status).toBe(403);
+      process.env.YOUSIM_ALLOWED_HOSTS = "other, yousim";
+      expect((await byName()).status).toBe(200);
+      expect((await app.handle(new Request(`${evil}/sessions`))).status).toBe(403);
       expect((await app.handle(write())).status).toBe(403);
     } finally {
       delete process.env.HOST;
+      delete process.env.YOUSIM_ALLOWED_HOSTS;
     }
   });
 
