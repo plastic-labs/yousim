@@ -93,8 +93,8 @@ Package version `0.1.0`. Contract version `0.1.0`.
   developer's `.env` was being baked into the build.
 - **Web UI commands answer where you typed them.** `help` and `banner` used to
   appear above the whole conversation. `sessions` and `export` now work there too,
-  and `connect` and `exit` say what to do instead of being sent to the model. As in the CLI, a line whose first word is
-  a command runs that command.
+  and `connect` and `exit` say what to do instead of being sent to the model. In the simulator, as in the CLI, a
+  line whose first word is a command runs it; elsewhere it must be the whole line.
 - The web UI's `help` lists only commands it has, and its banner shows the real
   version.
 - **A pasted identity summary keeps every line.** Chat mode dropped all but the

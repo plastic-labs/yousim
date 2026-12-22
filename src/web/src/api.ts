@@ -165,6 +165,7 @@ export const api = {
   async getSummary(sessionId: string): Promise<string | null> {
     const res = await fetch(`${API_BASE}/v1/construct/${sessionId}`, { headers: buildHeaders() });
 
+    if (res.status === 404) return null;
     if (!res.ok) throw await failure(res, 'Failed to get the identity');
     return (await res.json()).summary;
   },
@@ -179,14 +180,14 @@ export const api = {
     if (!res.ok) throw await failure(res, 'Failed to save the identity');
   },
 
-  /** One chat turn. The identity is the summary saved on the same session. */
-  async chat(sessionId: string, command: string): Promise<string> {
+  /** One chat turn, with the identity saved on `identityId`. */
+  async chat(sessionId: string, identityId: string, command: string): Promise<string> {
     const res = await fetch(`${API_BASE}/chat`, {
       method: 'POST',
       headers: buildHeaders(true),
       body: JSON.stringify({
         session_id: sessionId,
-        original_session_id: sessionId,
+        original_session_id: identityId,
         command,
         summary_id: '',
         summary_message_id: '',
@@ -207,7 +208,7 @@ export const api = {
     );
 
     // A server that keeps the choice to itself answers with this page instead.
-    if (res.headers.get('content-type')?.includes('html')) {
+    if (res.status === 404 || res.headers.get('content-type')?.includes('html')) {
       throw new Error('This server does not let you choose the model.');
     }
     if (!res.ok) throw await failure(res, 'Failed to reach the model setting');

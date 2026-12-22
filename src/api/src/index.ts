@@ -1051,7 +1051,10 @@ export const localServer = () =>
     .get("/api/model", () => describeModel(resolveProvider(), resolveModel()))
     .post("/api/model", ({ body, set }) => {
       const model = body.model.trim();
-      const check = checkModelId(resolveProvider(), model);
+      const check =
+        /\s/.test(model) || model.length > 200
+          ? { ok: false as const, reason: "That is not a model id." }
+          : checkModelId(resolveProvider(), model);
       if (!check.ok) {
         set.status = 400;
         return { error: check.reason };
@@ -1059,7 +1062,7 @@ export const localServer = () =>
       process.env.MODEL = model; // read on every call, and gone when this process ends
       return `model: ${model} (until yousim server restarts)`;
     }, {
-      body: t.Object({ model: t.String({ pattern: "\\S", maxLength: 200 }) }),
+      body: t.Object({ model: t.String({ pattern: "\\S" }) }),
     });
 
 export const startServer = async () => {

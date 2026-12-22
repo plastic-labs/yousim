@@ -1090,6 +1090,7 @@ describe("injected storage and user resolution", () => {
       session_id: "x",
       command: "x",
       message: "x",
+      summary: "x",
       original_session_id: "x",
       summary_id: "x",
       summary_message_id: "x",

@@ -74,18 +74,23 @@ export const modeIntro: Partial<Record<Mode, string>> = {
   constructor:
     'Identity Constructor\nBuild a new identity through conversation. Start with its name, and type "done" when finished.',
   chat:
-    'Chat Mode\nPaste or type an identity summary, or build one first with: mode constructor',
+    'Chat Mode\nPaste or type an identity summary, then press Enter (Shift+Enter for a new line).\nOr build one first with: mode constructor',
 };
 
-/** Commands that mean something with a word after them. */
-const TAKES_ARGUMENT = ["mode", "model", "session", "sessions"];
+/** What each command's argument has to look like to be one. */
+const ARGUMENT: Record<string, RegExp> = {
+  mode: new RegExp(`^(${modes.join("|")})$`),
+  model: /\/|\d.*-|-.*\d/, // vendor/model, or gpt-4o
+  session: /^[\da-f][\da-f-]{3,}$/i,
+  sessions: /^[\da-f][\da-f-]{3,}$/i,
+};
 
 /**
- * Outside the simulator the line is talk, and "help me choose" is an answer.
- * There a command has to be the whole line.
+ * Outside the simulator the line is talk: "help me choose" and "model trains"
+ * are answers. There a command has to be the whole line, and look like one.
  */
 export const isWholeCommand = (name: string, args: string[]) =>
-  args.length === 0 || (args.length === 1 && TAKES_ARGUMENT.includes(name));
+  args.length === 0 || (args.length === 1 && !!ARGUMENT[name]?.test(args[0]!));
 
 export const commandNames = [
   ...metaCommands.map(([name]) => name),

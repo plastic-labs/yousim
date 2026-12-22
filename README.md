@@ -306,7 +306,7 @@ CLI — not a deployment target, and with no notion of accounts.
 
 The web page has the same three modes and the same commands, except `connect`,
 which needs the terminal. `model <id>` there switches the whole server until it
-restarts. An identity built with `mode constructor` is saved, so `mode chat` right
+restarts. In `mode constructor`, `done` saves the identity, and `mode chat` right
 after it talks to that identity with nothing to paste.
 
 ## In flux
