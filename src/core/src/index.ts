@@ -18,6 +18,7 @@ export * from "./commands";
 
 // Model presets
 export * from "./models";
+export { describeModel } from "./describe-model";
 
 // Input length limits
 export * from "./limits";

@@ -701,6 +701,47 @@ describe("model calls", () => {
       expect(await chat()).toHaveLength(4);
     });
   }, 30_000);
+
+  test("the local server switches model for the calls after it", async () => {
+    await withAccount(async (base, fake) => {
+      const set = (model: string) => fetch(`${base}/api/model`, json({ model }));
+      const { session_id } = (await (await fetch(`${base}/reset`, { method: "POST" })).json()) as {
+        session_id: string;
+      };
+      expect((await set("some-model")).status).toBe(200);
+      expect(await (await fetch(`${base}/api/model`)).text()).toContain("model:    some-model");
+      expect((await set("vendor/model")).status).toBe(400); // an OpenRouter id, on openai
+      expect((await set("  ")).ok).toBe(false);
+      await (await fetch(`${base}/manual`, json({ session_id, command: "hi" }))).text();
+      expect(fake.calls[fake.calls.length - 1]!.model).toBe("some-model");
+    });
+  }, 30_000);
+
+  test("createApp() alone does not let a caller choose it", async () => {
+    // A consumer's callers would be choosing what it pays for.
+    const before = process.env.MODEL;
+    expect((await post("/api/model", { model: "some-model" })).status).toBe(404);
+    expect(process.env.MODEL).toBe(before);
+  });
+
+  test("a pasted identity can be chatted with, and only from a session that exists", async () => {
+    await withAccount(async (base, fake) => {
+      const { session_id } = (await (
+        await fetch(`${base}/reset?mode=chat`, { method: "POST" })
+      ).json()) as { session_id: string };
+      const paste = (id: string, summary: string) =>
+        fetch(`${base}/summary`, json({ session_id: id, summary }));
+      expect((await paste("no-such-session", "x")).status).toBe(404);
+      expect((await paste(session_id, " \n ")).ok).toBe(false);
+      expect((await paste(session_id, "PASTED\n\nSEED")).status).toBe(200);
+      const res = await fetch(
+        `${base}/chat`,
+        json({ session_id, command: "hi", original_session_id: session_id, summary_id: "", summary_message_id: "" })
+      );
+      expect(res.status).toBe(200);
+      expect(fake.calls[fake.calls.length - 1]!.messages.map((m) => m.content).join()).toContain("PASTED\n\nSEED");
+    });
+  }, 30_000);
 });
 
 describe("session metadata", () => {
@@ -749,6 +790,7 @@ describe("length limits", () => {
       ["/manual", { session_id: session, command: text }],
       ["/constructor", { session_id: session, command: text }],
       ["/v1/construct", { session_id: session, message: text }],
+      ["/summary", { session_id: session, summary: text }],
       ["/chat", { ...chat, session_id: session, command: text }],
       [
         "/chat",

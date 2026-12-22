@@ -75,6 +75,10 @@ Two more limits apply to every request, whoever sends it:
   the session's summary. The older `identity_prompt` key was client-writable and
   is ignored.
 
+**`/api/model` is on `localServer()`, not `createApp()`.** It sets the model for
+the whole process, and a consumer's callers must not choose what it pays for.
+`POST /summary` is on both: it only gives a caller's own session an identity.
+
 `HOST` is in `CWD_ENV_KEYS` for the same reason `OPENAI_BASE_URL` is: a cloned
 repo's `./.env` must not be able to widen the bind.
 

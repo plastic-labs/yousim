@@ -54,18 +54,38 @@ export const metaCommands = [
   ["clear", "Clear the terminal"],
   ["sessions", "List saved sessions, or open one: session <id>"],
   ["export", "Download this session"],
+  ["model", "Show the model, or switch it: model <id>"],
+  ["mode", "Switch mode: mode <simulator|constructor|chat>"],
   ["reset", "Create a new session"],
 ];
 
 // Commands the terminal version has and this page does not. Answered here, or
 // they would go to the model as a paid prompt, or become the identity's name.
 export const terminalOnly: Record<string, string> = {
-  model: "This page uses the server's model. To change it, restart yousim server with MODEL=<id>.",
-  mode: "This page only has the simulator. For the others, run yousim in a terminal and type: mode constructor, or mode chat.",
   connect: "To link an account, run yousim connect in a terminal.",
   exit: "Close the tab to leave. The session is saved.",
   quit: "Close the tab to leave. The session is saved.",
 };
+
+export const modes = ["simulator", "constructor", "chat"] as const;
+export type Mode = (typeof modes)[number];
+
+export const modeIntro: Partial<Record<Mode, string>> = {
+  constructor:
+    'Identity Constructor\nBuild a new identity through conversation. Start with its name, and type "done" when finished.',
+  chat:
+    'Chat Mode\nPaste or type an identity summary, or build one first with: mode constructor',
+};
+
+/** Commands that mean something with a word after them. */
+const TAKES_ARGUMENT = ["mode", "model", "session", "sessions"];
+
+/**
+ * Outside the simulator the line is talk, and "help me choose" is an answer.
+ * There a command has to be the whole line.
+ */
+export const isWholeCommand = (name: string, args: string[]) =>
+  args.length === 0 || (args.length === 1 && TAKES_ARGUMENT.includes(name));
 
 export const commandNames = [
   ...metaCommands.map(([name]) => name),

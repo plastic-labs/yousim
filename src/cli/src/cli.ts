@@ -40,13 +40,12 @@ import {
   resolveModel,
   resolveProvider,
   useConnectedAccount,
-  listCredentials,
   tooLong,
   neutralizeCwdEnv,
   parseInput,
   buildRegistry,
   renderHelp,
-  MODEL_PRESETS,
+  describeModel,
   checkModelId,
 } from "@yousim/core";
 import type { MetaCommand } from "@yousim/core";
@@ -363,43 +362,7 @@ export function baseCommands(deps: CommandDeps): MetaCommand[] {
       run: (args) => {
         const opts = deps.options();
         const provider = opts.provider ?? "anthropic";
-        if (args.length === 0) {
-          const baseUrl = process.env.OPENAI_BASE_URL;
-          const endpoint = provider === "openai" && baseUrl ? baseUrl : provider;
-          const notes: string[] = [];
-
-          // MODEL is global while ids are provider-namespaced, so a name set
-          // for one provider leaks to another and fails opaquely at request
-          // time. Surfaced here rather than at startup: this is where someone
-          // is actually asking about the model.
-          const check = checkModelId(provider, opts.model ?? "");
-          if (!check.ok) notes.push(`  warning: ${check.reason}`);
-
-          const connected = listCredentials().map((c) => c.provider);
-          if (process.env.PROVIDER && connected.length && !connected.includes(provider)) {
-            notes.push(
-              `  note: connected to ${connected.join(", ")}, but PROVIDER=${provider} is set.` +
-                ` Run "yousim config" to see which layer won.`
-            );
-          }
-
-          const lines = [
-            `provider: ${provider}`,
-            `model:    ${opts.model}`,
-            `endpoint: ${endpoint}`,
-            ...notes,
-            "",
-            `presets for ${provider}:`,
-            ...MODEL_PRESETS[provider].map(
-              (m) =>
-                `  ${m.id === opts.model ? "*" : " "} ${m.id}` +
-                `\n      ${m.note}`
-            ),
-            "",
-            "switch with: model <id>",
-          ];
-          return { output: lines.join("\n") };
-        }
+        if (args.length === 0) return { output: describeModel(provider, opts.model ?? "") };
         const wanted = args.join(" ");
         const check = checkModelId(provider, wanted);
         if (!check.ok) return { output: `  ${check.reason}` };

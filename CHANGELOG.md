@@ -26,6 +26,8 @@ Package version `0.1.0`. Contract version `0.1.0`.
 
 ### Added
 
+- **Constructor mode, chat mode and `model` in the web UI**, not only the CLI.
+  Reloading returns to the latest session in the mode it was in.
 - `yousim` as a single published binary: `yousim` (interactive CLI),
   `yousim server` (local API plus the web UI on the same origin),
   `yousim connect`, `yousim config`, `yousim --version`.
@@ -91,8 +93,7 @@ Package version `0.1.0`. Contract version `0.1.0`.
   developer's `.env` was being baked into the build.
 - **Web UI commands answer where you typed them.** `help` and `banner` used to
   appear above the whole conversation. `sessions` and `export` now work there too,
-  and the terminal-only commands (`model`, `mode`, `connect`, `exit`) say so
-  instead of being sent to the model. As in the CLI, a line whose first word is
+  and `connect` and `exit` say what to do instead of being sent to the model. As in the CLI, a line whose first word is
   a command runs that command.
 - The web UI's `help` lists only commands it has, and its banner shows the real
   version.

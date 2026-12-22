@@ -137,6 +137,83 @@ export const api = {
     return res.json();
   },
 
+  /** One constructor turn. The first message is the identity's name. */
+  async construct(sessionId: string, message: string): Promise<string> {
+    const res = await fetch(`${API_BASE}/v1/construct`, {
+      method: 'POST',
+      headers: buildHeaders(true),
+      body: JSON.stringify({ session_id: sessionId, message }),
+    });
+
+    if (!res.ok) throw await failure(res, 'Failed to send message');
+    return (await res.json()).response;
+  },
+
+  /** Write a constructor session up as an identity. */
+  async summarize(sessionId: string): Promise<string> {
+    const res = await fetch(`${API_BASE}/v1/construct/summary`, {
+      method: 'POST',
+      headers: buildHeaders(true),
+      body: JSON.stringify({ session_id: sessionId }),
+    });
+
+    if (!res.ok) throw await failure(res, 'Failed to write the summary');
+    return (await res.json()).summary;
+  },
+
+  /** The identity a session holds, if it has one yet. */
+  async getSummary(sessionId: string): Promise<string | null> {
+    const res = await fetch(`${API_BASE}/v1/construct/${sessionId}`, { headers: buildHeaders() });
+
+    if (!res.ok) throw await failure(res, 'Failed to get the identity');
+    return (await res.json()).summary;
+  },
+
+  async saveSummary(sessionId: string, summary: string): Promise<void> {
+    const res = await fetch(`${API_BASE}/summary`, {
+      method: 'POST',
+      headers: buildHeaders(true),
+      body: JSON.stringify({ session_id: sessionId, summary }),
+    });
+
+    if (!res.ok) throw await failure(res, 'Failed to save the identity');
+  },
+
+  /** One chat turn. The identity is the summary saved on the same session. */
+  async chat(sessionId: string, command: string): Promise<string> {
+    const res = await fetch(`${API_BASE}/chat`, {
+      method: 'POST',
+      headers: buildHeaders(true),
+      body: JSON.stringify({
+        session_id: sessionId,
+        original_session_id: sessionId,
+        command,
+        summary_id: '',
+        summary_message_id: '',
+      }),
+    });
+
+    if (!res.ok) throw await failure(res, 'Failed to send message');
+    return res.text();
+  },
+
+  /** Show the server's model, or switch it. */
+  async model(id?: string): Promise<string> {
+    const res = await fetch(
+      `${API_BASE}/api/model`,
+      id
+        ? { method: 'POST', headers: buildHeaders(true), body: JSON.stringify({ model: id }) }
+        : { headers: buildHeaders() }
+    );
+
+    // A server that keeps the choice to itself answers with this page instead.
+    if (res.headers.get('content-type')?.includes('html')) {
+      throw new Error('This server does not let you choose the model.');
+    }
+    if (!res.ok) throw await failure(res, 'Failed to reach the model setting');
+    return res.text();
+  },
+
   async updateSessionMetadata(sessionId: string, metadata: Record<string, any>): Promise<{ session_id: string; metadata: Record<string, any> }> {
     const res = await fetch(`${API_BASE}/sessions/${sessionId}/metadata`, {
       method: 'PUT',
