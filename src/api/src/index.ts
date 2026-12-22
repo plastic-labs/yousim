@@ -117,6 +117,9 @@ interface ChatRequest extends ManualRequest {
  */
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
+/** Localhost or a bare IP address, neither of which DNS can re-point. */
+const LOCAL_HOST = /^(localhost|[\d.]+|\[[\da-f:]+\])(:\d+)?$/i;
+
 function allowedOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
   if (origin === null || !LOCAL_ORIGIN.test(origin)) return false;
@@ -188,11 +191,18 @@ function overLimit(fields: Record<string, unknown>): string | undefined {
 
 /**
  * Session metadata a client may write. The rest is the server's own, above all
- * `identity_prompt`, which /chat sends to the model as instructions.
+ * PROMPT_KEY, which /chat sends to the model as instructions.
  */
 const WRITABLE_METADATA = ["name", "insights", "mode"];
 
-/** Whether a stored prompt is one /chat built from this summary, not something planted. */
+/**
+ * Where /chat keeps the prompt it built. Not the old `identity_prompt`: clients
+ * could write that one, and half of a prompt is model output nobody can verify,
+ * so a value already stored there cannot be trusted.
+ */
+const PROMPT_KEY = "built_prompt";
+
+/** Whether a stored prompt belongs to this summary, which may have changed since. */
 function isPromptFor(summary: string, stored: unknown): stored is Message[] {
   if (!Array.isArray(stored)) return false;
   const expected = new Identity(summary, "").getPrompt();
@@ -290,13 +300,24 @@ export const createApp = (opts?: AppOptions) => {
   const app = new Elysia(IS_BUN ? {} : { adapter: node() })
     .use(cors({ origin: allowedOrigin }))
     .onRequest(({ request }) => {
+      // DNS rebinding: a hostile domain re-pointed at 127.0.0.1 is same-origin to
+      // the browser, so CORS never applies and its page could read every session.
+      // Only while bound to loopback, where no other name is legitimate. A server
+      // opened up with HOST, or a consumer's, may be reached by any name.
+      const host = request.headers.get("host") ?? new URL(request.url).host;
+      const loopback = /^(localhost|127\.|::1$)/.test(process.env.HOST || "127.0.0.1");
+      if (!opts && loopback && !LOCAL_HOST.test(host)) {
+        return refuse(403, "Unrecognised Host header");
+      }
+
       // By declared length, before any of it is read. Checked here because only
       // Bun has a server option for it, and Node runs this too. A chunked body
       // declares none, and nothing that calls this server needs to send one.
       if (request.headers.has("transfer-encoding")) {
         return refuse(411, "Request body must declare its length");
       }
-      if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) {
+      // Not `>`: Bun joins a repeated header into "5, 5", which is NaN.
+      if (!(Number(request.headers.get("content-length")) <= MAX_BODY_BYTES)) {
         return refuse(413, `Request body is over the limit of ${MAX_BODY_BYTES} bytes`);
       }
 
@@ -575,7 +596,7 @@ export const createApp = (opts?: AppOptions) => {
           return { error: "Invalid chat session" };
         }
 
-        const cached = session.metadata?.identity_prompt;
+        const cached = session.metadata?.[PROMPT_KEY];
         const identityPrompt = prompt ?? (isPromptFor(summary.content, cached) ? cached : undefined);
 
         const messages = await storage.getMessages(session_id, userId);
@@ -606,7 +627,7 @@ export const createApp = (opts?: AppOptions) => {
         if (!identityPrompt) {
           await storage.updateSessionMetadata(session_id, userId, {
             ...session.metadata,
-            identity_prompt: identity.getPrompt(),
+            [PROMPT_KEY]: identity.getPrompt(),
             constructor_session_id: original_session_id,
             summary_id: summary_id,
           });
@@ -741,14 +762,11 @@ export const createApp = (opts?: AppOptions) => {
           set.status = 404;
           return { error: "Session not found" };
         }
-        const serverOwned = Object.entries(session.metadata).filter(
-          ([k]) => !WRITABLE_METADATA.includes(k)
-        );
-        const data = await storage.updateSessionMetadata(
-          session_id,
-          userId,
-          Object.fromEntries([...serverOwned, ...fields])
-        );
+        // Merged, not replaced: naming a session must not drop its mode.
+        const data = await storage.updateSessionMetadata(session_id, userId, {
+          ...session.metadata,
+          ...Object.fromEntries(fields),
+        });
         return {
           session_id: data.id,
           metadata: data.metadata,

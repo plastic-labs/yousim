@@ -76,8 +76,8 @@ does with your credential, your data, or your machine:
   `./bunfig.toml` or `./.yousim.json` there must not be able to execute code,
   redirect inference to another endpoint with your key attached, widen the
   server's bind, or otherwise raise its own privileges.
-- **The local server.** `yousim server` binds loopback and scopes CORS to
-  local origins. A page you merely have open in a browser must not be able to
+- **The local server.** `yousim server` binds loopback and answers only its
+  own page, not other localhost ports. A page you merely have open in a browser must not be able to
   read your sessions, spend your model credit, or make a state change.
 - **The published package.** Path traversal or absolute paths in the tarball,
   an install-time lifecycle script, a credential baked into the artifact, a

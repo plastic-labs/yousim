@@ -17,6 +17,7 @@
 import { expect, test, describe, beforeAll, afterAll } from "bun:test";
 import { mkdtempSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { connect } from "node:net";
 import { tmpdir, homedir, networkInterfaces } from "node:os";
 import { closeStorage, createApp } from "../index";
 import { MAX_INPUT_LENGTH, MAX_NAME_LENGTH, resolveProvider } from "@yousim/core";
@@ -274,14 +275,30 @@ describe("cross-origin", () => {
   });
 
   test("a hostile domain pointed at this machine is not its own origin", async () => {
-    // DNS rebinding: Origin and Host agree, and neither is local.
-    const res = await app.handle(
-      new Request("http://evil.example:3000/reset", {
+    // DNS rebinding: Origin and Host agree, and neither is local. A same-origin
+    // GET carries no Origin at all, so only the Host can give it away.
+    const evil = "http://evil.example:3000";
+    const write = () =>
+      new Request(`${evil}/reset`, {
         method: "POST",
-        headers: { Origin: "http://evil.example:3000", "X-YouSim-Local": "1" },
-      })
-    );
-    expect(res.status).toBe(403);
+        headers: { Origin: evil, "X-YouSim-Local": "1" },
+      });
+    expect((await app.handle(new Request(`${evil}/sessions`))).status).toBe(403);
+    expect((await app.handle(write())).status).toBe(403);
+    for (const host of ["localhost", "127.0.0.1:3000", "[::1]:3000", "192.168.1.5:8080"]) {
+      const res = await app.handle(new Request(`http://${host}/sessions`));
+      expect({ host, status: res.status }).toEqual({ host, status: 200 });
+    }
+
+    // A container is reached by whatever name its network gives it, so only the
+    // Origin check is left there.
+    process.env.HOST = "0.0.0.0";
+    try {
+      expect((await app.handle(new Request("http://yousim:3000/sessions"))).status).toBe(200);
+      expect((await app.handle(write())).status).toBe(403);
+    } finally {
+      delete process.env.HOST;
+    }
   });
 
   test("a lookalike origin is not allowed", async () => {
@@ -492,10 +509,11 @@ describe("model calls", () => {
         await fetch(`${base}/reset?mode=chat`, { method: "POST" })
       ).json()) as { session_id: string };
 
-      const planted = Array.from({ length: 7 }, (_, i) => ({
-        role: i % 2 ? "assistant" : "user",
-        content: "PLANTED",
-      }));
+      // Genuine until the half the model wrote, which nothing can verify.
+      const real = (await (
+        await fetch(`${base}/identity?session_id=${source}`, { method: "POST" })
+      ).json()) as { role: string; content: string }[];
+      const planted = real.map((m, i) => (i < 3 ? m : { ...m, content: "PLANTED" }));
       const chat = async (extra: object = {}) => {
         const before = fake.calls.length;
         const res = await fetch(
@@ -534,11 +552,16 @@ describe("model calls", () => {
       expect(built).toHaveLength(4); // three to build the identity, one to answer
 
       // What the server built itself is still reused, and survives a rename.
+      // The merge also keeps the mode, which `/sessions?mode=` filters on.
       const rename = await fetch(`${base}/sessions/${session_id}/metadata`, {
         ...json({ name: "ada" }),
         method: "PUT",
       });
       expect(rename.status).toBe(200);
+      expect(((await rename.json()) as { metadata: unknown }).metadata).toMatchObject({
+        name: "ada",
+        mode: "chat",
+      });
       expect(await chat()).toHaveLength(1);
     });
   }, 30_000);
@@ -646,6 +669,22 @@ describe("malformed and oversized bodies", () => {
         },
       });
       expect((await send(chunked)).status).toBe(411);
+
+      // Declared twice, which Bun joins into one value that is not a number.
+      const raw = await new Promise<string>((resolve, reject) => {
+        const socket = connect(Number(new URL(base).port), "127.0.0.1", () =>
+          socket.write(
+            "POST /v1/construct/summary HTTP/1.1\r\nHost: localhost\r\n" +
+              "Content-Type: application/json\r\n" +
+              "Content-Length: 2000000\r\n".repeat(2) +
+              "\r\n"
+          )
+        );
+        socket.once("data", (d) => (resolve(String(d)), socket.destroy()));
+        socket.once("error", reject);
+      });
+      expect(raw).toMatch(/^HTTP\/1\.1 4\d\d/);
+
       // Under the limit it reaches the route, which has no such session.
       expect((await send(body(1000 * 1000))).status).toBe(400);
     });
