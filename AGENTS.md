@@ -374,6 +374,8 @@ falls back to the argv form rather than being stored wrong.
 
 On load, a key in the file wins over the keychain. It is only there because the
 keychain refused the latest save, so what the keychain still holds is older.
+`forgetCredential()` returns false when the keychain keeps the key, and leaves it
+listed.
 
 `connectedProvider()` lives here rather than in the CLI so that `yousim config`
 reports the same provider the CLI actually uses. Two copies of that rule is how
@@ -427,7 +429,9 @@ Consequences:
   stream ends, which is what makes a `catch` around an agent's stream real.
   An empty reply counts as a failure there. Leaving
   its loop early cancels the provider call, once the chunk it is waiting for
-  arrives.
+  arrives. An `abortSignal` cancels it at once, and the call then throws: the SDK
+  ends an aborted stream as if it were complete. Every model route in `src/api`
+  passes `request.signal`, so a new one must too.
 - The SDK retries a 429 or 5xx, then reports a wrapper with no status.
   `explainProviderError()` looks inside it (`lastError`).
 - Over HTTP a status can only say a call failed before the 200 is sent.

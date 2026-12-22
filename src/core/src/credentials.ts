@@ -103,14 +103,14 @@ function keychainSet(provider: string, key: string): boolean {
   }
 }
 
-function keychainDelete(provider: string): void {
-  if (!keychainAvailable()) return;
-  try {
-    spawnSync("security", [
-      "delete-generic-password",
-      "-s", `${SERVICE}-${provider}`, "-a", provider,
-    ]);
-  } catch { /* absent is fine */ }
+/** Whether the keychain is known to hold no key for this provider any more. */
+function keychainDelete(provider: string): boolean {
+  if (!keychainAvailable()) return false;
+  const p = spawnSync("security", [
+    "delete-generic-password",
+    "-s", `${SERVICE}-${provider}`, "-a", provider,
+  ]);
+  return p.status === 0 || p.status === 44; // 44: there was none
 }
 
 /** Where a new credential would be written. Reported by `yousim config`. */
@@ -170,11 +170,23 @@ export function loadCredential(provider: string, envVar?: string): string | unde
   return readFileStore()[provider]?.key || keychainGet(provider);
 }
 
-export function forgetCredential(provider: string) {
-  keychainDelete(provider);
+/**
+ * False when the keychain still holds the key. It then stays listed, because
+ * it is still used and `disconnect` has to be able to find it again.
+ */
+export function forgetCredential(provider: string): boolean {
   const store = readFileStore();
-  delete store[provider];
+  const entry = store[provider];
+  // Switched off with YOUSIM_KEYCHAIN=0, the keychain matters only if the key
+  // went there. Off macOS there is none, whatever a copied file says.
+  const forgotten =
+    keychainDelete(provider) ||
+    process.platform !== "darwin" ||
+    (!keychainAvailable() && entry?.key !== "");
+  if (forgotten) delete store[provider];
+  else if (entry) entry.key = "";
   writeFileStore(store);
+  return forgotten;
 }
 
 /**

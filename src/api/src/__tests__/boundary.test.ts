@@ -24,6 +24,7 @@ import { MAX_INPUT_LENGTH, MAX_NAME_LENGTH, resolveProvider } from "@yousim/core
 import { MemoryStorage, SqliteStorage } from "@yousim/core/storage";
 import type { Storage } from "@yousim/core/storage";
 import { REPO_ROOT } from "../../../../scripts/hermetic";
+import { installArtifact } from "../../../../scripts/package";
 import { readReply } from "../../../web/src/api";
 import { startFakeProvider, type FakeProvider } from "../../../cli/src/__tests__/fake-provider";
 
@@ -108,7 +109,8 @@ async function newSession(): Promise<string> {
  */
 async function withServer<T>(
   extraEnv: Record<string, string | undefined>,
-  fn: (base: string, host: string) => Promise<T>
+  fn: (base: string, host: string) => Promise<T>,
+  command = [process.execPath, "--no-env-file", join(REPO_ROOT, "src", "api", "src", "index.ts")]
 ): Promise<T> {
   // Built by deletion rather than by assigning undefined, so HOST is genuinely
   // absent and the server falls through to its own default.
@@ -124,8 +126,7 @@ async function withServer<T>(
 
   // --no-env-file: Bun would otherwise load the developer's ./.env into this
   // child and hand real provider keys to tests that make model calls.
-  const entry = join(REPO_ROOT, "src", "api", "src", "index.ts");
-  const proc = Bun.spawn([process.execPath, "--no-env-file", entry], {
+  const proc = Bun.spawn(command, {
     cwd: REPO_ROOT,
     env,
     stdout: "pipe",
@@ -397,7 +398,10 @@ describe("cross-origin", () => {
 /** The real server against a loopback provider; see fake-provider.ts. */
 describe("model calls", () => {
   /** A server with this account connected and nothing in its environment. */
-  async function withAccount(fn: (base: string, fake: FakeProvider, db: string) => Promise<void>) {
+  async function withAccount(
+    fn: (base: string, fake: FakeProvider, db: string) => Promise<void>,
+    command?: string[]
+  ) {
     const fake = startFakeProvider();
     const home = mkdtempSync(join(tmpdir(), "yousim-account-"));
     writeFileSync(
@@ -413,7 +417,8 @@ describe("model calls", () => {
           PROVIDER: undefined,
           OPENAI_API_KEY: undefined,
         },
-        (base) => fn(base, fake, join(home, "account.db"))
+        (base) => fn(base, fake, join(home, "account.db")),
+        command
       );
     } finally {
       fake.stop();
@@ -507,6 +512,68 @@ describe("model calls", () => {
       expect((await fetch(`${base}/sessions`)).ok).toBe(true); // and the server is unharmed
     });
   }, 30_000);
+
+  // Each runtime has its own way of noticing that a client left. The published
+  // command is the Node one, started without npm's shim: on Windows, stopping the
+  // shim would leave the server running.
+  const published = () => [
+    process.env.YOUSIM_NODE || "node",
+    join(installArtifact().dir, "node_modules", "yousim", "dist", "yousim.js"),
+    "server",
+  ];
+  test.each([
+    ["Bun", undefined],
+    ["the published command", published],
+  ] as const)("closing the page stops the model on every route: %s", async (_, command) => {
+    await withAccount(async (base, fake) => {
+      const { session_id } = (await (
+        await fetch(`${base}/v1/construct`, json({ message: "ada" }))
+      ).json()) as { session_id: string };
+      await fetch(`${base}/v1/construct/summary`, json({ session_id }));
+      const saved = async () => (await fetch(`${base}/v1/construct/${session_id}`)).text();
+      const before = await saved();
+
+      const turn = { session_id, command: "hi" };
+      const chat = { ...turn, original_session_id: session_id, summary_id: "", summary_message_id: "" };
+      const prompt = Array(7).fill({ role: "user", content: "x" });
+      // [route, body, model calls answered before the one that goes quiet]
+      const routes: [string, unknown, number][] = [
+        [`/identity?session_id=${session_id}`, {}, 0],
+        ["/v1/construct", { session_id, message: "hi" }, 0],
+        ["/v1/construct/summary", { session_id }, 0],
+        ["/chat", chat, 0],
+        ["/chat", chat, 3],
+        ["/chat", { ...chat, prompt }, 0],
+        ["/auto", { session_id }, 0],
+        ["/constructor", turn, 0],
+        ["/manual", turn, 0], // stores the command first, so it goes after the check below
+        ["/constructor", turn, 1], // and this one stores its finished reply
+      ];
+      for (const [path, body, answered] of routes) {
+        if (path === "/manual") expect(await saved()).toBe(before);
+        for (const quiet of ["silent", "stall"] as const) {
+          const from = fake.calls.length + answered;
+          Object.defineProperty(fake, "failMidway", {
+            configurable: true,
+            get: () => (fake.calls.length > from ? quiet : false),
+          });
+          const hangups = fake.hangups;
+          const page = new AbortController();
+          const gone = fetch(base + path, { ...json(body), signal: page.signal })
+            .then((res) => res.text())
+            .catch(() => {});
+          for (let i = 0; i < 100 && fake.calls.length <= from; i++) await Bun.sleep(20);
+          await Bun.sleep(50); // let the first text of a stalled reply through
+          page.abort();
+          await gone;
+          for (let i = 0; i < 100 && fake.hangups === hangups; i++) await Bun.sleep(20);
+          expect([path, answered, quiet, fake.hangups - hangups]).toEqual([path, answered, quiet, 1]);
+          expect(fake.calls.length).toBe(from + 1); // and it went no further
+        }
+      }
+      expect((await fetch(`${base}/sessions`)).ok).toBe(true);
+    }, command?.());
+  }, 120_000);
 
   test("/identity cannot be triggered by another site", async () => {
     await withAccount(async (base, fake) => {

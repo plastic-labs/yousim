@@ -237,6 +237,7 @@ const STREAM_ERROR = "\x1e"; // read by src/web/src/api.ts
  */
 async function streamReply(
   chunks: AsyncGenerator<string>,
+  signal: AbortSignal,
   onComplete?: (text: string) => Promise<unknown>
 ): Promise<Response> {
   let next = await chunks.next();
@@ -258,8 +259,8 @@ async function streamReply(
         await onComplete?.(text);
         if (!cancelled) controller.close();
       } catch (error) {
+        if (cancelled || signal.aborted) return; // nobody left to tell
         console.error("Error in stream:", error);
-        if (cancelled) return; // nobody left to tell
         const reason = error instanceof Error ? error.message : String(error);
         controller.enqueue(`${STREAM_ERROR}${reason}`);
         controller.close();
@@ -267,6 +268,11 @@ async function streamReply(
     },
   });
   return new Response(stream, { headers: { "Content-Type": "text/plain" } });
+}
+
+/** A request the client gave up on ends in an error too, but not one to report. */
+function logFailure(where: string, error: unknown, request: Request) {
+  if (!request.signal.aborted) console.error(`Error in ${where}:`, error);
 }
 
 /**
@@ -382,7 +388,7 @@ export const createApp = (opts?: AppOptions) => {
     // one place people look when they are already confused.
     .get("/api/health", () => "YouSim API - Elysia")
     .get("/api/mode", () => ({ auth: "local" as const }))
-    .post("/manual", async ({ body, userId, set, storage }) => {
+    .post("/manual", async ({ body, userId, request, set, storage }) => {
       if (!userId) {
         set.status = 401;
         return { error: "Unauthorized" };
@@ -421,11 +427,11 @@ export const createApp = (opts?: AppOptions) => {
           history: [...simulatorHistory, { role: "user", content: command }],
         });
 
-        return await streamReply(simulator.stream(), (text) =>
+        return await streamReply(simulator.stream({ abortSignal: request.signal }), request.signal, (text) =>
           storage.insertMessage(session_id, userId, text, false)
         );
       } catch (error: any) {
-        console.error("Error in simulation:", error);
+        logFailure("simulation", error, request);
         set.status = 500;
         return { error: error.message };
       }
@@ -435,7 +441,7 @@ export const createApp = (opts?: AppOptions) => {
         command: t.String(),
       }),
     })
-    .post("/auto", async ({ body, userId, set, storage }) => {
+    .post("/auto", async ({ body, userId, request, set, storage }) => {
       if (!userId) {
         set.status = 401;
         return { error: "Unauthorized" };
@@ -462,9 +468,9 @@ export const createApp = (opts?: AppOptions) => {
           history: gaslitHistory,
         });
 
-        return await streamReply(gaslitClaude.stream());
+        return await streamReply(gaslitClaude.stream({ abortSignal: request.signal }), request.signal);
       } catch (error: any) {
-        console.error("Error in auto:", error);
+        logFailure("auto", error, request);
         set.status = 500;
         return { error: error.message };
       }
@@ -473,7 +479,7 @@ export const createApp = (opts?: AppOptions) => {
         session_id: t.String(),
       }),
     })
-    .post("/constructor", async ({ body, userId, set, storage }) => {
+    .post("/constructor", async ({ body, userId, request, set, storage }) => {
       if (!userId) {
         set.status = 401;
         return { error: "Unauthorized" };
@@ -493,7 +499,7 @@ export const createApp = (opts?: AppOptions) => {
         constructor.history.push({ role: "user", content: command });
 
         let constructorResponse = "";
-        for await (const chunk of constructor.stream()) {
+        for await (const chunk of constructor.stream({ abortSignal: request.signal })) {
           constructorResponse += chunk;
         }
 
@@ -512,7 +518,7 @@ export const createApp = (opts?: AppOptions) => {
           ],
         });
 
-        const summaryText = await summaryAgent.generate();
+        const summaryText = await summaryAgent.generate({ abortSignal: request.signal });
         await storage.insertSummary(session_id, userId, summaryText);
 
         return new Response(constructorResponse, {
@@ -522,7 +528,7 @@ export const createApp = (opts?: AppOptions) => {
           },
         });
       } catch (error: any) {
-        console.error("Error in constructor:", error);
+        logFailure("constructor", error, request);
         set.status = 500;
         return { error: error.message };
       }
@@ -550,7 +556,7 @@ export const createApp = (opts?: AppOptions) => {
     })
     // POST because it makes paid model calls. As a GET it was outside the guard
     // above, so any page the user had open could spend their credit.
-    .post("/identity", async ({ query, userId, set, storage }) => {
+    .post("/identity", async ({ query, userId, request, set, storage }) => {
       if (!userId) {
         set.status = 401;
         return { error: "Unauthorized" };
@@ -567,17 +573,17 @@ export const createApp = (opts?: AppOptions) => {
         }
 
         const identity = new Identity(summary.content, "");
-        await identity.initialize();
+        await identity.initialize({ abortSignal: request.signal });
         const prompt = identity.getPrompt();
 
         return prompt;
       } catch (error: any) {
-        console.error("Error in identity:", error);
+        logFailure("identity", error, request);
         set.status = 500;
         return { error: error.message };
       }
     })
-    .post("/chat", async ({ body, userId, set, storage }) => {
+    .post("/chat", async ({ body, userId, request, set, storage }) => {
       if (!userId) {
         set.status = 401;
         return { error: "Unauthorized" };
@@ -620,11 +626,11 @@ export const createApp = (opts?: AppOptions) => {
         identity.history = chatHistory;
 
         if (!identityPrompt) {
-          await identity.initialize();
+          await identity.initialize({ abortSignal: request.signal });
         }
 
         let responseText = "";
-        for await (const chunk of identity.stream()) {
+        for await (const chunk of identity.stream({ abortSignal: request.signal })) {
           responseText += chunk;
         }
 
@@ -650,7 +656,7 @@ export const createApp = (opts?: AppOptions) => {
           },
         });
       } catch (error: any) {
-        console.error("Error in chat:", error);
+        logFailure("chat", error, request);
         set.status = 500;
         return { error: error.message };
       }
@@ -814,7 +820,7 @@ export const createApp = (opts?: AppOptions) => {
       }
     })
     // ─── v1/construct API ─────────────────────────────────────────────────
-    .post("/v1/construct", async ({ body, userId, set, storage }) => {
+    .post("/v1/construct", async ({ body, userId, request, set, storage }) => {
       if (!userId) {
         set.status = 401;
         return { error: "Unauthorized" };
@@ -842,7 +848,7 @@ export const createApp = (opts?: AppOptions) => {
         constructor.history.push({ role: "user", content: message });
 
         let constructorResponse = "";
-        for await (const chunk of constructor.stream()) {
+        for await (const chunk of constructor.stream({ abortSignal: request.signal })) {
           constructorResponse += chunk;
         }
 
@@ -860,7 +866,7 @@ export const createApp = (opts?: AppOptions) => {
           done,
         };
       } catch (error: any) {
-        console.error("Error in v1/construct:", error);
+        logFailure("v1/construct", error, request);
         set.status = 500;
         return { error: error.message };
       }
@@ -870,7 +876,7 @@ export const createApp = (opts?: AppOptions) => {
         message: t.String(),
       }),
     })
-    .post("/v1/construct/summary", async ({ body, userId, set, storage }) => {
+    .post("/v1/construct/summary", async ({ body, userId, request, set, storage }) => {
       if (!userId) {
         set.status = 401;
         return { error: "Unauthorized" };
@@ -892,7 +898,7 @@ export const createApp = (opts?: AppOptions) => {
         }));
 
         const summaryAgent = new Summary({ history: constructorHistory });
-        const summaryText = await summaryAgent.generate();
+        const summaryText = await summaryAgent.generate({ abortSignal: request.signal });
 
         await storage.insertSummary(session_id, userId, summaryText);
 
@@ -907,7 +913,7 @@ export const createApp = (opts?: AppOptions) => {
           soul_md: soulMd,
         };
       } catch (error: any) {
-        console.error("Error in v1/construct/summary:", error);
+        logFailure("v1/construct/summary", error, request);
         set.status = 500;
         return { error: error.message };
       }

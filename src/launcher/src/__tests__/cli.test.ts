@@ -72,3 +72,19 @@ test("input that ends early closes the prompt without a raw error", () => {
   expect(err).not.toContain("readline was closed");
   expect(code).toBe(0);
 });
+
+test.skipIf(process.platform !== "darwin")("`disconnect` says so when the keychain keeps the key", () => {
+  // Stored in the keychain, which YOUSIM_KEYCHAIN=0 keeps this from asking.
+  const credentials = join(h.env.YOUSIM_HOME!, "credentials.json");
+  mkdirSync(h.env.YOUSIM_HOME!, { recursive: true });
+  writeFileSync(credentials, JSON.stringify({ openrouter: { key: "", connected_at: "" } }));
+  const kept = yousim(["disconnect"]);
+  expect(kept.err).toContain("Not disconnected");
+  expect(kept.out).not.toContain("Disconnected");
+  expect(kept.code).toBe(1);
+
+  writeFileSync(credentials, JSON.stringify({ openrouter: { key: "k", connected_at: "" } }));
+  const gone = yousim(["disconnect"]);
+  expect(gone.out).toContain("Disconnected.");
+  expect(gone.code).toBe(0);
+});

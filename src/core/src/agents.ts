@@ -7,8 +7,11 @@ export interface Message {
   content: string;
 }
 
-/** Agents take the same per-call model config as everything else. */
-type AgentOptions = ModelConfig;
+/** The per-call model config, plus a way to stop the call. */
+type AgentOptions = ModelConfig & {
+  /** Stops the model when aborted. The call then throws the signal's reason. */
+  abortSignal?: AbortSignal;
+};
 
 // Utility function to handle streaming from different providers
 async function* streamFromModel(
@@ -39,7 +42,9 @@ async function* streamFromModel(
   };
 
   const abort = new AbortController();
-  streamConfig.abortSignal = abort.signal;
+  streamConfig.abortSignal = options.abortSignal
+    ? AbortSignal.any([abort.signal, options.abortSignal])
+    : abort.signal;
 
   const stream = await streamText(streamConfig);
 
@@ -57,6 +62,10 @@ async function* streamFromModel(
     // generating, and billing, a reply nobody sees. No effect once finished.
     abort.abort();
   }
+
+  // The SDK ends an aborted stream normally, so without this the part that
+  // arrived would be saved as a whole reply.
+  options.abortSignal?.throwIfAborted();
 
   if (captured && !produced) {
     throw new SimulationError(explainProviderError(captured), captured);

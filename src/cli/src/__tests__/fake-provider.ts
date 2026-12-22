@@ -37,10 +37,10 @@ export interface FakeProvider {
   /**
    * Send `reply`, then a provider error in place of the normal ending, or drop
    * the connection, or repeat `reply` without ever ending. Dropping it stops this
-   * server for good.
+   * server for good. "stall" goes quiet after `reply`, "silent" never answers.
    */
-  failMidway: false | "error" | "drop" | "endless";
-  /** Endless replies the caller hung up on. */
+  failMidway: false | "error" | "drop" | "endless" | "stall" | "silent";
+  /** Unfinished replies the caller hung up on. */
   hangups: number;
   stop(): void;
 }
@@ -69,6 +69,7 @@ export function startFakeProvider(): FakeProvider {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
+    idleTimeout: 0, // a stalled reply is hung up on by the caller, never by this
     async fetch(req) {
       let body: RecordedCall;
       try {
@@ -99,13 +100,23 @@ export function startFakeProvider(): FakeProvider {
         return new Response(partial, { headers: { "content-type": "text/event-stream" } });
       }
 
-      if (state.failMidway === "endless") {
-        let timer: ReturnType<typeof setInterval>;
+      if (state.failMidway === "silent") {
+        return new Promise<Response>((resolve) => {
+          req.signal.addEventListener("abort", () => {
+            state.hangups++;
+            resolve(new Response());
+          });
+        });
+      }
+
+      if (state.failMidway === "endless" || state.failMidway === "stall") {
+        const repeat = state.failMidway === "endless";
+        let timer: ReturnType<typeof setInterval> | undefined;
         const endless = new ReadableStream({
           start(controller) {
             const send = () => controller.enqueue(frame({ content: state.reply }, null));
             send();
-            timer = setInterval(send, 50);
+            if (repeat) timer = setInterval(send, 50);
           },
           cancel() {
             clearInterval(timer);

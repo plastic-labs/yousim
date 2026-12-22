@@ -114,9 +114,10 @@ Package version `0.1.0`. Contract version `0.1.0`.
 - **Rate limits and provider outages are explained.** Both showed "Failed after 3
   attempts" instead of what to do.
 - **An empty reply is reported as an error** instead of being saved as a blank turn.
-- **Stopping a simulator reply stops the model.** Ctrl-C in the CLI, or closing
-  the page once text has started to appear, left the provider generating a reply
-  nobody would see.
+- **Stopping a reply stops the model.** Ctrl-C in the CLI, or closing the page or
+  dropping any API request, left the provider generating a reply nobody would see.
+- **`yousim disconnect` no longer claims success when the keychain kept the key.**
+  It says so, exits with 1, and can be run again.
 - **A failed model call no longer ends the constructor or chat mode.** Neither is
   saved, so everything typed was lost. The prompt comes back instead.
 - **A failed command no longer ends the conversation**, such as `export` in a

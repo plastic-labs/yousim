@@ -166,7 +166,15 @@ export async function disconnect(): Promise<void> {
     console.log("No OpenRouter key is connected.");
     return;
   }
-  forgetCredential(PROVIDER);
+  if (!forgetCredential(PROVIDER)) {
+    console.error(
+      "Not disconnected: the key is still in the macOS keychain. Unlock it and make sure\n" +
+        "YOUSIM_KEYCHAIN=0 is not set, then run `yousim disconnect` again. To revoke the key\n" +
+        "itself: https://openrouter.ai/settings/keys"
+    );
+    process.exitCode = 1;
+    return;
+  }
   console.log("Disconnected. Revoke it fully at https://openrouter.ai/settings/keys");
 }
 

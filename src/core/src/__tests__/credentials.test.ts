@@ -153,14 +153,16 @@ case "$1" in
   -i) [ -e "${join(bin, "locked")}" ] && exit 1
       read -r line; line=\${line##* -w ?}; printf '%s' "\${line%?}" > "$store" ;;
   find-generic-password) [ -e "$store" ] && /bin/cat "$store" ;;
-  delete-generic-password) /bin/rm -f "$store" ;;
+  delete-generic-password) [ -e "${join(bin, "locked")}" ] && exit 36
+      [ -e "$store" ] || exit 44
+      /bin/rm -f "$store" ;;
 esac
 `,
       { mode: 0o755 }
     );
     expect(Bun.which("security", { PATH: bin })).toBe(join(bin, "security"));
 
-    const run = (code: string) => {
+    const run = (code: string, env: Record<string, string> = {}) => {
       const p = Bun.spawnSync(
         [
           process.execPath,
@@ -169,7 +171,7 @@ esac
           `import * as c from ${JSON.stringify(join(import.meta.dir, "..", "credentials.ts"))};
            console.log(JSON.stringify(${code}));`,
         ],
-        { env: { PATH: bin, HOME: home!, YOUSIM_HOME: home! }, stderr: "pipe" }
+        { env: { PATH: bin, HOME: home!, YOUSIM_HOME: home!, ...env }, stderr: "pipe" }
       );
       expect(p.stderr.toString()).toBe("");
       return JSON.parse(p.stdout.toString());
@@ -190,11 +192,18 @@ esac
       "second",
     ]);
 
-    // Forgetting clears both, or the old key would come back.
-    expect(run(`[c.forgetCredential("openrouter"), c.loadCredential("openrouter") ?? null]`)).toEqual([
-      null,
-      null,
-    ]);
+    // Forgetting takes both, or the old key would come back. While the keychain
+    // refuses, the key is still in use, so it stays listed and can be retried.
+    const forget = `[c.forgetCredential("openrouter"), c.loadCredential("openrouter") ?? null, c.listCredentials().length]`;
+    expect(run(forget)).toEqual([false, "first", 1]);
+    expect(run(forget, { YOUSIM_KEYCHAIN: "0" })).toEqual([false, null, 1]); // never asked
+    rmSync(join(bin, "locked"));
+    expect(run(forget)).toEqual([true, null, 0]);
+
+    // Already gone from the keychain, by hand say: nothing is left to refuse.
+    run(`c.saveCredential("openrouter", "third")`);
+    rmSync(join(bin, "stored"));
+    expect(run(forget)).toEqual([true, null, 0]);
   } finally {
     rmSync(bin, { recursive: true, force: true });
   }
