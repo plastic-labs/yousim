@@ -89,6 +89,11 @@ Package version `0.1.0`. Contract version `0.1.0`.
   reason in the text, after an ASCII record separator (`\x1e`).
 - **The published web UI works on any port.** The API address from the
   developer's `.env` was being baked into the build.
+- **Web UI commands answer where you typed them.** `help` and `banner` used to
+  appear above the whole conversation. `sessions` and `export` now work there too,
+  and the terminal-only commands (`model`, `mode`, `connect`, `exit`) say so
+  instead of being sent to the model. As in the CLI, a line whose first word is
+  a command runs that command.
 - The web UI's `help` lists only commands it has, and its banner shows the real
   version.
 - **A pasted identity summary keeps every line.** Chat mode dropped all but the

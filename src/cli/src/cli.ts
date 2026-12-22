@@ -295,7 +295,7 @@ interface CommandDeps {
   resetSession: () => Promise<void>;
 }
 
-function baseCommands(deps: CommandDeps): MetaCommand[] {
+export function baseCommands(deps: CommandDeps): MetaCommand[] {
   const cmds: MetaCommand[] = [
     {
       name: "help",

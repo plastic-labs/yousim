@@ -577,6 +577,7 @@ Suites, and what each is actually for:
 | `core/__tests__/runtime-parity.test.ts` | Node and Bun really resolve different SQLite bindings, and a database written by one opens in the other |
 | `core/__tests__/no-live-calls.test.ts` | the suite needs no account |
 | `api/__tests__/boundary.test.ts` | loopback bind, CORS, malformed bodies, no path leaks |
+| `cli/__tests__/web-commands.test.ts` | the web page recognises every CLI command, so none is sent to the model |
 | `cli/__tests__/launch.test.ts` | the interactive CLI, through a real terminal (skipped on Windows) |
 | `launcher/__tests__/cli.test.ts` | exit codes, stdout and stderr, no key in `config` output |
 | `launcher/__tests__/packaged.test.ts` | what `npm pack` actually ships |
