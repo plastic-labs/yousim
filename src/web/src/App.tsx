@@ -23,7 +23,6 @@ const App: React.FC = () => {
   const [historyIndex, setHistoryIndex] = useState(0);
   const [tempInput, setTempInput] = useState('');
   const [showIntro, setShowIntro] = useState(true);
-  const [clearAt, setClearAt] = useState(0);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -76,7 +75,7 @@ const App: React.FC = () => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, showIntro, clearAt]);
+  }, [messages, showIntro]);
 
   useEffect(() => {
     if (ready && !sending) {
@@ -88,6 +87,8 @@ const App: React.FC = () => {
     try {
       const sessions = await api.getSessions('simulator');
       if (sessions.length > 0) {
+        // First, so a session that fails to load can still be reset.
+        setSessionId(sessions[0].id);
         await openSession(sessions[0]);
       } else {
         const { session_id } = await api.resetSession('simulator');
@@ -105,7 +106,6 @@ const App: React.FC = () => {
     const first: string = msgs[0]?.content ?? '';
     setSessionId(session.id);
     setMessages(msgs);
-    setClearAt(0);
     // Unanswered name prompts leave empty sessions, which still need a name.
     setName(
       msgs.length === 0
@@ -131,14 +131,14 @@ const App: React.FC = () => {
     }
     const matches = sessions.filter((s) => s.id.startsWith(prefix));
     if (matches.length === 1) await openSession(matches[0]);
-    else if (matches.length === 0) show('info', `No session matching "${prefix}".`);
+    else if (matches.length === 0) show('info', `No simulator session matching "${prefix}".`);
     else show('info', `"${prefix}" matches ${matches.length} sessions. Use more characters.`);
   };
 
   const runMeta = async (typed: string, cmd: string, args: string[]) => {
     if (cmd === 'clear') {
       setShowIntro(false);
-      setClearAt(messages.length);
+      setMessages([]);
       return;
     }
     if (cmd === 'reset') return handleReset();
@@ -147,12 +147,15 @@ const App: React.FC = () => {
     if (cmd === 'help' || cmd === 'banner') show(cmd, cmd);
     else if (cmd === 'sessions' || cmd === 'session') await runSessions(args[0]);
     else if (cmd === 'export') {
-      if (!name) return show('info', 'Nothing to export yet: name an identity first.');
+      const { messages: saved } = await api.getSession(sessionId!);
+      if (!saved.length) return show('info', 'Nothing to export yet: name an identity first.');
+      // Same layout as the CLI's export.
+      const text = saved.map((m) => `${m.is_user ? '> ' : ''}${m.content}`.trim()).join('\n\n') + '\n';
       const link = document.createElement('a');
-      link.href = api.exportUrl(sessionId!);
-      link.download = '';
+      link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+      link.download = `yousim-${name.replace(/[^\w.-]+/g, '-').slice(0, 40)}-${sessionId!.slice(0, 8)}.txt`;
       link.click();
-      show('info', 'Downloading this session.');
+      show('info', `Downloading ${saved.length} messages as ${link.download}`);
     } else show('info', terminalOnly[cmd]);
   };
 
@@ -167,7 +170,6 @@ const App: React.FC = () => {
       setHistoryIndex(0);
       setTempInput('');
       setShowIntro(true);
-      setClearAt(0);
     } catch (error) {
       showError(error);
     }
@@ -188,10 +190,14 @@ const App: React.FC = () => {
     const parsed = parseInput(trimmed, commandNames);
     if (parsed.kind === 'meta') {
       setCommand('');
+      // Held until it lands, or a prompt typed meanwhile goes to the old session.
+      setSending(true);
       try {
         await runMeta(trimmed, parsed.name, parsed.args);
       } catch (error) {
         showError(error);
+      } finally {
+        setSending(false);
       }
       return;
     }
@@ -337,9 +343,8 @@ const App: React.FC = () => {
   );
 
   const renderMessageBlocks = () => {
-    const sliced = messages.slice(clearAt);
-    const firstTurn = sliced.find((msg) => msg.is_user);
-    return sliced.map((msg, index) => {
+    const firstTurn = messages.find((msg) => msg.is_user);
+    return messages.map((msg, index) => {
       if (msg.kind === 'command') return renderPromptLine(msg.content, msg.id!);
       if (msg.kind === 'help') return <React.Fragment key={msg.id}>{renderHelp()}</React.Fragment>;
       if (msg.kind === 'banner') return <React.Fragment key={msg.id}>{renderBanner()}</React.Fragment>;
