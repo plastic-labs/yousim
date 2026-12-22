@@ -122,7 +122,10 @@ function readPaste(rl: readline.Interface): Promise<string> {
     let pasting = false;
     const onKey = (_text: unknown, key?: { name?: string }) => {
       if (key?.name === "paste-start") pasting = true;
-      if (key?.name === "paste-end") pasting = false;
+      if (key?.name === "paste-end") {
+        pasting = false;
+        settleIfBlank(); // the pause after a final blank line may be over already
+      }
     };
     const stop = () => {
       clearTimeout(settle);
@@ -132,9 +135,12 @@ function readPaste(rl: readline.Interface): Promise<string> {
       process.stdout.write("\x1b[?2004l");
     };
     const onLine = (raw: string) => {
-      clearTimeout(settle);
       lines.push(raw.trim());
-      if (lines[lines.length - 1]) return;
+      settleIfBlank();
+    };
+    const settleIfBlank = () => {
+      clearTimeout(settle);
+      if (lines[lines.length - 1] !== "") return;
       settle = setTimeout(() => {
         if (pasting || rl.line) return;
         stop();

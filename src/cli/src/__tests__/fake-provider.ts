@@ -34,8 +34,11 @@ export interface FakeProvider {
   reply: string;
   /** HTTP status of the next response. Anything but 200 is a provider error. */
   status: number;
-  /** Send `reply`, then a provider error in place of the normal ending. */
-  failMidway: boolean;
+  /**
+   * Send `reply`, then a provider error in place of the normal ending, or drop
+   * the connection. Dropping it stops this server for good.
+   */
+  failMidway: false | "error" | "drop";
   stop(): void;
 }
 
@@ -52,7 +55,7 @@ const frame = (delta: Record<string, unknown>, finish: string | null) =>
 export function startFakeProvider(): FakeProvider {
   const calls: RecordedCall[] = [];
 
-  const state = { reply: "ok.", status: 200, failMidway: false };
+  const state = { reply: "ok.", status: 200, failMidway: false as FakeProvider["failMidway"] };
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -72,6 +75,17 @@ export function startFakeProvider(): FakeProvider {
       // Streamed rather than returned whole: `streamText` is what the agents
       // use, and a non-streaming response would exercise a path the CLI never
       // takes.
+      if (state.failMidway === "drop") {
+        // Stopping is the only way: Bun turns a stream error into a clean end.
+        const partial = new ReadableStream({
+          start(controller) {
+            controller.enqueue(frame({ content: state.reply }, null));
+            setTimeout(() => server.stop(true), 100);
+          },
+        });
+        return new Response(partial, { headers: { "content-type": "text/event-stream" } });
+      }
+
       const body_ =
         frame({ role: "assistant", content: "" }, null) +
         frame({ content: state.reply }, null) +
@@ -106,7 +120,7 @@ export function startFakeProvider(): FakeProvider {
     get failMidway() {
       return state.failMidway;
     },
-    set failMidway(v: boolean) {
+    set failMidway(v) {
       state.failMidway = v;
     },
     stop: () => server.stop(true),

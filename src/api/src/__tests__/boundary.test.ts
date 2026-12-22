@@ -418,18 +418,21 @@ describe("model calls", () => {
     });
   }, 30_000);
 
-  test("a reply that fails midway tells the web client why", async () => {
+  test.each([
+    ["error", /cut short.*overloaded/],
+    ["drop", /cut short.*connection to the provider dropped/],
+  ] as const)("a reply that fails midway (%s) tells the web client why", async (how, reason) => {
     // Under Bun, which runs this server, aborting the stream looked complete.
     await withAccount(async (base, fake) => {
       const { session_id } = (await (await fetch(`${base}/reset`, { method: "POST" })).json()) as {
         session_id: string;
       };
-      fake.reply = "PARTIAL";
-      fake.failMidway = true;
+      fake.reply = "PAR\x1eTIAL"; // the separator is ours, so a model cannot fake a failure
+      fake.failMidway = how;
       const res = await fetch(`${base}/manual`, json({ session_id, command: "/locate ada" }));
       const shown: string[] = [];
       const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
-      await expect(readReply(reader, (chunk) => shown.push(chunk))).rejects.toThrow(/cut short.*overloaded/);
+      await expect(readReply(reader, (chunk) => shown.push(chunk))).rejects.toThrow(reason);
       expect(shown.join("")).toBe("PARTIAL");
     });
   }, 30_000);

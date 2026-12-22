@@ -228,18 +228,27 @@ describe.skipIf(!!skip)("long and pasted input", () => {
   });
 
   test("a marked paste survives a stall between paragraphs", async () => {
-    const pty = launchPty([], { YOUSIM_MODE: "chat" });
+    const fake = startFakeProvider();
+    const pty = launchPty([], { YOUSIM_MODE: "chat", ...fakeProviderEnv(fake) });
     try {
       await pty.expect(/when done:/);
       pty.type("\x1b[200~PARA-ONE\n\n");
       await Bun.sleep(500);
       expect(pty.transcript()).not.toContain("Identity name:");
-      pty.type("PARA-TWO\x1b[201~");
-      pty.send("");
-      pty.send("");
+      // Ends in a blank line and stalls again, so only the end marker is left to act on.
+      pty.type("PARA-TWO\n\n");
+      await Bun.sleep(500);
+      pty.type("\x1b[201~");
       await pty.expect(/Identity name:/);
+      fake.reply = "HEARD";
+      pty.send("ada");
+      await pty.expect(/ada> /);
+      pty.send("hi");
+      await pty.expect(/HEARD/);
+      expect(fake.calls[0]!.messages.slice(-1)[0]!.content).toContain("PARA-ONE\n\nPARA-TWO");
     } finally {
       await pty.close();
+      fake.stop();
     }
   });
 
@@ -248,8 +257,11 @@ describe.skipIf(!!skip)("long and pasted input", () => {
     try {
       await pty.expect(/when done:/);
       pty.type("PARA-ONE\n\n\x03");
-      await Bun.sleep(600);
+      expect(await pty.exited).toBe(0);
       expect(pty.transcript()).not.toContain("readline was closed");
+      // Paste marking was asked for, and switched off again for the shell.
+      expect(pty.raw()).toContain("\x1b[?2004h");
+      expect(pty.raw()).toContain("\x1b[?2004l");
       expect(pty.transcript()).not.toContain("Identity name:");
     } finally {
       await pty.close();

@@ -85,7 +85,8 @@ Package version `0.1.0`. Contract version `0.1.0`.
   As in the CLI, a connected account is now used even when another provider's key
   is exported; set `PROVIDER` to choose.
 - **The web UI says why a reply failed** instead of showing a blank one, including
-  when it is cut off partway.
+  when it is cut off partway. Other clients of the streaming routes will see the
+  reason in the text, after an ASCII record separator (`\x1e`).
 - **The published web UI works on any port.** The API address from the
   developer's `.env` was being baked into the build.
 - The web UI's `help` lists only commands it has, and its banner shows the real

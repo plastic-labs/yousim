@@ -193,8 +193,9 @@ async function streamReply(
     async start(controller) {
       try {
         while (!next.done) {
-          text += next.value;
-          controller.enqueue(next.value);
+          const chunk = next.value.split(STREAM_ERROR).join(""); // ours alone
+          text += chunk;
+          controller.enqueue(chunk);
           next = await chunks.next();
         }
         await onComplete?.(text);
