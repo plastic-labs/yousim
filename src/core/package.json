@@ -29,6 +29,7 @@
       "default": "./src/storage/driver.node.ts"
     },
     "./contract": "./src/contract.ts",
+    "./limits": "./src/limits.ts",
     "./model": "./src/model.ts",
     "./pkce": "./src/pkce.ts",
     "./credentials": "./src/credentials.ts",

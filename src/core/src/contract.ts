@@ -34,8 +34,8 @@ export type {
 // SQLite file — and supplies neither of these. A downstream consumer serving
 // the same routes for many callers supplies both.
 //
-// Types only. The routes themselves are not part of this contract, because
-// they need a filesystem and this file must stay importable from a browser.
+// Types only. The routes themselves are not part of this contract: most need a
+// filesystem or a server, and this file must stay importable from a browser.
 // ---------------------------------------------------------------------------
 
 /**

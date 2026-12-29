@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { connect } from "node:net";
 import { tmpdir, homedir, networkInterfaces } from "node:os";
 import { closeStorage, createApp } from "../index";
+import { sessionRoutes } from "../sessions";
 import { MAX_INPUT_LENGTH, MAX_NAME_LENGTH, resolveProvider } from "@yousim/core";
 import { MemoryStorage, SqliteStorage } from "@yousim/core/storage";
 import type { Storage } from "@yousim/core/storage";
@@ -1131,6 +1132,67 @@ describe("injected storage and user resolution", () => {
     // And naming the other's session id by hand returns nothing of theirs.
     const stolen = await as(consumer, "bob", `/session?session_id=${ids.alice}`);
     expect(await stolen.json()).toMatchObject({ messages: [] });
+  });
+
+  test("a turn run by the caller is saved, only to their own session, within limits", async () => {
+    const store = new MemoryStorage();
+    const opts = { storage: () => store, resolveUser: async (h: Record<string, string | undefined>) => h[USER_HEADER] ?? null };
+    const consumer = sessionRoutes(opts);
+    const { id } = await store.createSession("alice", {});
+    const save = async (who: string, content: string, is_user: boolean) => {
+      const body = JSON.stringify({ session_id: id, content, is_user });
+      const headers = { [USER_HEADER]: who, "Content-Type": "application/json" };
+      return (await consumer.handle(new Request(url("/messages"), { method: "POST", body, headers }))).status;
+    };
+    const long = "x".repeat(MAX_INPUT_LENGTH + 1);
+
+    expect(await save("alice", "ls", true)).toBe(200);
+    expect(await save("alice", long, false)).toBe(200); // a reply may be longer than a command
+    expect(await save("alice", long, true)).toBe(413);
+    expect(await save("alice", " ", true)).toBe(422);
+    expect(await save("bob", "mine now", true)).toBe(404);
+    const anonymous = await consumer.handle(
+      new Request(url("/messages"), {
+        method: "POST",
+        body: JSON.stringify({ session_id: id, content: "x", is_user: true }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(anonymous.status).toBe(401);
+
+    // createApp() replays stored turns on the host's key, so it must not take them.
+    expect(createApp(opts).routes.map((r) => r.path)).not.toContain("/messages");
+
+    const saved = await store.getMessages(id, "alice");
+    expect(saved.map((m) => [m.content.length, m.is_user])).toEqual([[2, true], [long.length, false]]);
+  });
+
+  test("the session routes reach no disk, SQLite or model SDK", async () => {
+    // A consumer runs these on an edge runtime, and must not be able to spend
+    // its own key by mounting them. index.ts is the control: it reaches all three.
+    const reached = async (entry: string) => {
+      const found = new Set<string>();
+      const { success } = await Bun.build({
+        entrypoints: [join(import.meta.dir, "..", entry)],
+        target: "browser",
+        throw: false,
+        plugins: [{
+          name: "trap",
+          setup(b) {
+            b.onResolve({ filter: /^(node:)?(fs|path|os|child_process)(\/|$)|sqlite$|^ai$|^@ai-sdk/ }, ({ path }) => {
+              found.add(path);
+              return { path, external: true };
+            });
+          },
+        }],
+      });
+      expect(success).toBe(true); // a build that stopped early finds nothing
+      return [...found];
+    };
+    expect(await reached("sessions.ts")).toEqual([]);
+    expect(await reached("index.ts")).toEqual(
+      expect.arrayContaining(["fs", "ai", expect.stringMatching(/sqlite$/)])
+    );
   });
 
   test("with no resolver the same anonymous request is served as the local owner", async () => {
