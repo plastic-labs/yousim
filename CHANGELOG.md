@@ -12,7 +12,9 @@ independently, on purpose.
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- `POST /messages` on the local API saves a turn without calling a model.
 
 ## [0.1.0] — 2026-12-29
 

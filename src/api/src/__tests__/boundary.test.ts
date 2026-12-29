@@ -1094,6 +1094,8 @@ describe("injected storage and user resolution", () => {
       original_session_id: "x",
       summary_id: "x",
       summary_message_id: "x",
+      content: "x",
+      is_user: true,
     });
     for (const { path, method } of routes) {
       const res = await consumer.handle(
@@ -1131,6 +1133,52 @@ describe("injected storage and user resolution", () => {
     // And naming the other's session id by hand returns nothing of theirs.
     const stolen = await as(consumer, "bob", `/session?session_id=${ids.alice}`);
     expect(await stolen.json()).toMatchObject({ messages: [] });
+  });
+
+  test("a turn run by the caller is saved, only to their own session, within limits", async () => {
+    const store = new MemoryStorage();
+    const consumer = consumerApp(store);
+    const { id } = await store.createSession("alice", {});
+    const save = async (who: string, content: string, is_user: boolean) => {
+      const body = JSON.stringify({ session_id: id, content, is_user });
+      const headers = { [USER_HEADER]: who, "Content-Type": "application/json" };
+      return (await consumer.handle(new Request(url("/messages"), { method: "POST", body, headers }))).status;
+    };
+    const long = "x".repeat(MAX_INPUT_LENGTH + 1);
+
+    expect(await save("alice", "ls", true)).toBe(200);
+    expect(await save("alice", long, false)).toBe(200); // a reply may be longer than a command
+    expect(await save("alice", long, true)).toBe(413);
+    expect(await save("alice", " ", true)).toBe(422);
+    expect(await save("bob", "mine now", true)).toBe(404);
+
+    const saved = await store.getMessages(id, "alice");
+    expect(saved.map((m) => [m.content.length, m.is_user])).toEqual([[2, true], [long.length, false]]);
+  });
+
+  test("the session routes reach no disk, SQLite or model SDK", async () => {
+    // A consumer runs these on an edge runtime, and must not be able to spend
+    // its own key by mounting them. index.ts is the control: it reaches all three.
+    const reached = async (entry: string) => {
+      const found = new Set<string>();
+      await Bun.build({
+        entrypoints: [join(import.meta.dir, "..", entry)],
+        target: "browser",
+        throw: false,
+        plugins: [{
+          name: "trap",
+          setup(b) {
+            b.onResolve({ filter: /^(node:)?(fs|path|os|child_process)$|sqlite$|^ai$|^@ai-sdk/ }, ({ path }) => {
+              found.add(path);
+              return { path, external: true };
+            });
+          },
+        }],
+      });
+      return [...found];
+    };
+    expect(await reached("sessions.ts")).toEqual([]);
+    expect(await reached("index.ts")).toEqual(expect.arrayContaining(["fs", "ai"]));
   });
 
   test("with no resolver the same anonymous request is served as the local owner", async () => {

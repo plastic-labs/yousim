@@ -79,6 +79,12 @@ Two more limits apply to every request, whoever sends it:
 the whole process, and a consumer's callers must not choose what it pays for.
 `POST /summary` is on both: it only gives a caller's own session an identity.
 
+**`src/api/src/sessions.ts` holds the request checks and the routes that call no
+model**, and `createApp()` adds the rest. A consumer whose users run the model in
+the browser mounts `sessionRoutes()` alone, with its own Elysia adapter, and saves
+each turn with `POST /messages`. It must stay free of disk, SQLite and model
+imports; `boundary.test.ts` checks that with the bundler.
+
 `HOST` is in `CWD_ENV_KEYS` for the same reason `OPENAI_BASE_URL` is: a cloned
 repo's `./.env` must not be able to widen the bind.
 
