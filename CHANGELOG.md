@@ -14,7 +14,7 @@ independently, on purpose.
 
 Nothing yet.
 
-## [0.1.0] — unreleased
+## [0.1.0] — 2026-12-29
 
 First functional release of the `yousim` package. The only thing on npm under
 this name is `0.0.1`, a three-file placeholder published to hold the name that
@@ -219,5 +219,5 @@ While the package is `0.x`, a minor bump may carry a breaking CLI or config
 change. Anything breaking is called out in its release section. Only the
 latest release is supported; see [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/plastic-labs/yousim/compare/main...HEAD
-[0.1.0]: https://github.com/plastic-labs/yousim/tree/main
+[Unreleased]: https://github.com/plastic-labs/yousim/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/plastic-labs/yousim/releases/tag/v0.1.0
