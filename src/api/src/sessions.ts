@@ -29,6 +29,7 @@ import { tooLong } from "@yousim/core/limits";
 function allowedOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
   if (origin === null) return false;
+  // `globalThis.process?.`: an edge runtime may have none, and throwing here answers 200.
   if (origin === globalThis.process?.env.YOUSIM_DEV_ORIGIN) return true;
   const host = hostOf(request);
   return knownHost(host) && (origin === `http://${host}` || origin === `https://${host}`);
