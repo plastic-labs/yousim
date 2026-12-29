@@ -92,13 +92,9 @@ repo's `./.env` must not be able to widen the bind.
 | `src/web`       | `@yousim/web`      | React/Vite web UI, served by the API from the same origin            |
 | `src/launcher`  | `yousim`           | The published binary: subcommand dispatch and config resolution      |
 | `openclaw/`     | —                  | Skill wrapping `/v1/construct`                                       |
-| `legacy-python/`| —                  | Original Python implementation. Archived, not maintained             |
 
 `src/cli` and `src/api` both depend on `@yousim/core` via `workspace:*`, so
 core changes are live immediately for both.
-
-Everything in `legacy-python/` is historical. Do not treat it as
-a description of current behavior.
 
 ## The two runtimes
 

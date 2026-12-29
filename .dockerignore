@@ -4,7 +4,6 @@
 **/__pycache__
 **/node_modules/**
 **/dist/**
-**/legacy-python/**
 **/.git
 **/.gitignore
 **/.vscode

@@ -132,8 +132,6 @@ closed with a pointer back to this section.
 
 - **Denial of service against your own machine** — a prompt that costs a lot
   of tokens, a session file that grows, a model call that hangs.
-- **Findings against `legacy-python/`.** It is an archived copy of the original
-  implementation, is not maintained, and ships in nothing.
 - **Automated scanner output with no demonstrated impact**, missing hardening
   headers on a loopback-only server, and vulnerable-dependency alerts for
   packages that are `devDependencies` or are not reachable from the published
