@@ -20,7 +20,6 @@
   },
   "exclude": [
     "node_modules",
-    ".venv",
-    "legacy-python"
+    ".venv"
   ]
 }

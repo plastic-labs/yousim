@@ -116,7 +116,6 @@ describe("tarball shape", () => {
       /(^|\/)\.claude(\/|$)/,
       /(^|\/)supabase(\/|$)/,
       /signing_key\.json$/,
-      /(^|\/)legacy-python(\/|$)/,
       /(^|\/)\.vscode(\/|$)/,
       /(^|\/)Dockerfile$/,
       /(^|\/)docker-compose\.yml$/,

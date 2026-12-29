@@ -133,9 +133,6 @@ between them, and never create a second copy of a doc under a different name.
 | `CONTRIBUTING.md` | contributors  |
 | `CLAUDE.md`       | a pointer at `AGENTS.md`, nothing more |
 
-`legacy-python/` is historical and is not maintained. Do not update
-it to match new work, and do not cite it as current behavior.
-
 ## Testing the CLI as an installed command
 
 The published package is a bundle, so `bin` points at `dist/yousim.js` rather
