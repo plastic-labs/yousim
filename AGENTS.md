@@ -81,8 +81,11 @@ the whole process, and a consumer's callers must not choose what it pays for.
 
 **`src/api/src/sessions.ts` holds the request checks and the routes that call no
 model**, and `createApp()` adds the rest. A consumer whose users run the model in
-the browser mounts `sessionRoutes()` alone, with its own Elysia adapter, and saves
-each turn with `POST /messages`. It must stay free of disk, SQLite and model
+the browser mounts `sessionRoutes()` instead, with its own Elysia adapter, and
+saves each turn with `POST /messages`. That route is not in `createApp()`, whose
+model routes would replay forged turns on the host's key. The consumer must list
+its hostname in `YOUSIM_ALLOWED_HOSTS`, readable through `process.env` (on Workers,
+`nodejs_compat`), or browser writes get a 403. The file must stay free of disk, SQLite and model
 imports; `boundary.test.ts` checks that with the bundler.
 
 `HOST` is in `CWD_ENV_KEYS` for the same reason `OPENAI_BASE_URL` is: a cloned

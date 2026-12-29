@@ -14,7 +14,8 @@ independently, on purpose.
 
 ### Added
 
-- `POST /messages` on the local API saves a turn without calling a model.
+- `sessionRoutes()`, for a host whose users call the model from the browser: the
+  session routes without the model ones, plus `POST /messages` to save a turn.
 
 ## [0.1.0] — 2026-12-29
 

@@ -20,7 +20,7 @@ import {
   resolveProvider,
 } from "@yousim/core";
 import type { AppOptions } from "@yousim/core/contract";
-import { hostOf, knownHost, refuse, sessionRoutes } from "./sessions";
+import { hostOf, knownHost, refuse, sharedRoutes } from "./sessions";
 import { detectDone } from "./detect-done";
 import { formatIdentityMd, formatSoulMd } from "./formatters";
 
@@ -213,7 +213,7 @@ export const createApp = (opts?: AppOptions) => {
   // Importing `@elysiajs/node` under Bun is harmless; only *using* it as the
   // adapter is not. So the import stays static and the bundle keeps its
   // zero-dependency manifest.
-  const app = sessionRoutes(
+  const app = sharedRoutes(
     {
       storage: opts?.storage ?? (() => getStorage()),
       resolveUser: opts?.resolveUser ?? (async () => LOCAL_USER),

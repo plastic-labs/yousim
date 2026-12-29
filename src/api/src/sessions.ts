@@ -29,7 +29,7 @@ import { tooLong } from "@yousim/core/limits";
 function allowedOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
   if (origin === null) return false;
-  if (origin === process.env.YOUSIM_DEV_ORIGIN) return true;
+  if (origin === globalThis.process?.env.YOUSIM_DEV_ORIGIN) return true;
   const host = hostOf(request);
   return knownHost(host) && (origin === `http://${host}` || origin === `https://${host}`);
 }
@@ -41,7 +41,7 @@ export const hostOf = (request: Request) =>
 export function knownHost(host: string): boolean {
   if (/^(localhost|[\d.]+|\[[\da-f:.]+\])(:\d+)?$/.test(host)) return true;
   const name = (h: string) => h.trim().toLowerCase().replace(/:\d+$/, "");
-  const listed = (process.env.YOUSIM_ALLOWED_HOSTS ?? "").split(",").map(name).filter(Boolean);
+  const listed = (globalThis.process?.env.YOUSIM_ALLOWED_HOSTS ?? "").split(",").map(name).filter(Boolean);
   return listed.includes(name(host));
 }
 
@@ -114,7 +114,7 @@ function overLimit(fields: Record<string, unknown>): string | undefined {
 const WRITABLE_METADATA = ["name", "insights", "mode"];
 
 /** Both options are required: only createApp() may default to the local owner. */
-export const sessionRoutes = (opts: Required<AppOptions>, adapter?: ElysiaAdapter) =>
+export const sharedRoutes = (opts: Required<AppOptions>, adapter?: ElysiaAdapter) =>
   new Elysia(adapter ? { adapter } : {})
     .use(cors({ origin: allowedOrigin }))
     .onRequest(({ request }) => {
@@ -358,8 +358,15 @@ export const sessionRoutes = (opts: Required<AppOptions>, adapter?: ElysiaAdapte
         set.status = 500;
         return { error: error.message };
       }
-    })
-    // A turn whose model call was made by the caller, with the caller's own key.
+    });
+
+/**
+ * The shared routes plus saving a turn whose model call the caller made with
+ * their own key. Not in createApp(): its model routes replay stored turns, so a
+ * caller could store large or forged replies for the host's key to pay for.
+ */
+export const sessionRoutes = (opts: Required<AppOptions>, adapter?: ElysiaAdapter) =>
+  sharedRoutes(opts, adapter)
     .post("/messages", async ({ body, userId, set, storage }) => {
       if (!userId) {
         set.status = 401;
