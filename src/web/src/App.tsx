@@ -576,7 +576,12 @@ const App: React.FC<AppProps> = ({ api = localApi, commands = {}, notice }) => {
   }
 
   return (
-    <main onClick={() => inputRef.current?.focus()}>
+    <main
+      onClick={() => {
+        // A drag that selected text ends in a click, and focusing would clear it.
+        if (window.getSelection()?.isCollapsed !== false) inputRef.current?.focus();
+      }}
+    >
       <div id="bars">
         <div id="bar-1">
           <div>YouSim.x64_x86</div>
