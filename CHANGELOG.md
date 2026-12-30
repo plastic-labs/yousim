@@ -12,6 +12,10 @@ independently, on purpose.
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-30
+
+Package version `0.2.1`. Contract version `0.1.0`, unchanged.
+
 ### Changed
 
 - `POST /constructor` no longer writes a summary on every turn, which doubled its
@@ -264,6 +268,7 @@ While the package is `0.x`, a minor bump may carry a breaking CLI or config
 change. Anything breaking is called out in its release section. Only the
 latest release is supported; see [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/plastic-labs/yousim/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/plastic-labs/yousim/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/plastic-labs/yousim/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/plastic-labs/yousim/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/plastic-labs/yousim/releases/tag/v0.1.0
