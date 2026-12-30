@@ -28,3 +28,29 @@ test("in constructor and chat, an answer that starts with a command word is stil
     expect({ line, command: isCommand(line) }).toEqual({ line, command: true });
   }
 });
+
+test("a host's command says what its own argument looks like", () => {
+  const code = /^\d{6}$/;
+  expect(isWholeCommand("login", ["123456"], code)).toBe(true);
+  expect(isWholeCommand("login", [], code)).toBe(true);
+  for (const args of [["screens"], ["123456", "please"]]) expect(isWholeCommand("login", args, code)).toBe(false);
+  expect(isWholeCommand("login", ["123456"])).toBe(false);
+});
+
+test("a host's sign-in goes out with every call, beside the page's own headers", async () => {
+  const seen: Headers[] = [];
+  const server = Bun.serve({ port: 0, fetch: (req) => (seen.push(req.headers), Response.json({ metadata: {} })) });
+  const real = globalThis.fetch;
+  globalThis.fetch = ((url: string, init?: RequestInit) => real(new URL(url, server.url), init)) as typeof fetch;
+  try {
+    const { createApi } = await import("../../../web/src/api");
+    const api = createApi(async () => ({ Authorization: "Bearer t" }));
+    await api.getSessions();
+    await api.updateSessionMetadata("s", { name: "Ada" });
+  } finally {
+    globalThis.fetch = real;
+    server.stop(true);
+  }
+  expect(seen.map((h) => [h.get("authorization"), h.get("x-yousim-local")])).toEqual([["Bearer t", "1"], ["Bearer t", "1"]]);
+  expect(seen[1]!.get("content-type")).toBe("application/json");
+});

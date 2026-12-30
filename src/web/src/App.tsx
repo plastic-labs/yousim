@@ -28,7 +28,7 @@ export type HostCommand = {
 
 type AppProps = {
   api?: Api;
-  /** Listed by `help`, and used ahead of the page's own command of the same name. */
+  /** Listed by `help`. A name already in `metaCommands` is not supported. A command that changes who is calling must reload the page. */
   commands?: Record<string, HostCommand>;
   /** Shown under the banner. */
   notice?: string;
@@ -248,9 +248,13 @@ const App: React.FC<AppProps> = ({ api = localApi, commands = {}, notice }) => {
   };
 
   const handleCommand = async () => {
-    if (!sessionId || sending) return;
+    if (sending) return;
 
     const trimmed = command.trim();
+    const parsed = parseInput(trimmed, [...commandNames, ...Object.keys(commands)]);
+    const host = parsed.kind === 'meta' ? commands[parsed.name] : undefined;
+    // Without a session only the host's commands run: signing in may be the way to get one.
+    if (!sessionId && !host) return;
     if (!trimmed && !(name && mode === 'simulator')) return;
 
     if (trimmed) {
@@ -259,12 +263,9 @@ const App: React.FC<AppProps> = ({ api = localApi, commands = {}, notice }) => {
       setHistoryIndex(nextHistory.length);
     }
 
-    const parsed = parseInput(trimmed, [...commandNames, ...Object.keys(commands)]);
     if (
       parsed.kind === 'meta' &&
-      (mode === 'simulator' ||
-        isWholeCommand(parsed.name, parsed.args) ||
-        (parsed.args.length === 1 && commands[parsed.name]?.arg?.test(parsed.args[0])))
+      (mode === 'simulator' || isWholeCommand(parsed.name, parsed.args, host?.arg))
     ) {
       setCommand('');
       // Held until it lands, or a prompt typed meanwhile goes to the old session.
@@ -284,6 +285,7 @@ const App: React.FC<AppProps> = ({ api = localApi, commands = {}, notice }) => {
       return;
     }
 
+    if (!sessionId) return;
     setSending(true);
 
     const appendMessage = (message: SessionMessage) => {
