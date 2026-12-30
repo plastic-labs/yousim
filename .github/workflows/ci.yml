@@ -225,7 +225,7 @@ jobs:
         # release and the next version bump.
         run: |
           version=$(node -p "require('./package.json').version")
-          if [ -n "$(npm view "yousim@$version" version)" ]; then
+          if [ "$(npm view "yousim@$version" version)" = "$version" ]; then
             echo "::notice::yousim@$version is already on npm, so there is nothing to publish."
           else
             npm publish --dry-run
