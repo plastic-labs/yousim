@@ -12,6 +12,22 @@ independently, on purpose.
 
 ## [Unreleased]
 
+### Changed
+
+- `POST /constructor` no longer writes a summary on every turn, which doubled its
+  model calls. Ask for one with `POST /v1/construct/summary` before `/identity` or
+  `/chat`, and again after further turns: until then they use the older one.
+
+### Fixed
+
+- Chat sent your first message to the model twice.
+- In the web page, a command whose reply failed was saved anyway and sent again with
+  the next one.
+- An unknown `/api/` or `/v1/` address answers 404 instead of the web page.
+- `docker compose up` works without a `.env`, and the image uses the Bun that CI tests.
+
+Thanks to @newerasolanamaxi for reporting these in #32.
+
 ## [0.2.0] — 2026-12-30
 
 Package version `0.2.0`. Contract version `0.1.0`, unchanged.

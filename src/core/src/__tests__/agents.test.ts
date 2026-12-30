@@ -107,7 +107,7 @@ describe("prompts", () => {
     ["follow-up", "840435a300c53f89", () => new SummaryFollowUp({ summary: "SUMMARY", agentMessage: "AGENT" }).generate(options())],
     [
       "identity",
-      "9e676410a0c927f5",
+      "e3c0126234d19a69",
       async () => {
         const identity = new Identity("SUMMARY", "hi");
         await identity.initialize(options());
@@ -124,6 +124,18 @@ describe("prompts", () => {
     await new Summary({ history }).generate(options());
     await read(new Summary({ history }).stream(options()));
     expect(fake.calls[1]!.messages).toEqual(fake.calls[0]!.messages);
+  });
+
+  test("a prompt kept by an older version does not repeat the first message", async () => {
+    const kept = new Identity("SUMMARY", "").getPrompt();
+    kept[6]!.content += "FIRST";
+    const identity = new Identity("SUMMARY", "SECOND", kept);
+    identity.history = [
+      { role: "user", content: "FIRST" },
+      { role: "assistant", content: "REPLY" },
+    ];
+    await read(identity.stream(options()));
+    expect(JSON.stringify(fake.calls[0]!.messages).split("FIRST")).toHaveLength(2);
   });
 
   test("opening text", () => {

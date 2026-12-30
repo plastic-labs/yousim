@@ -1,4 +1,4 @@
-FROM oven/bun:1.1.38 AS builder
+FROM oven/bun:1.3.6 AS builder
 
 WORKDIR /app
 
@@ -8,7 +8,7 @@ COPY src ./src
 RUN bun install --frozen-lockfile
 RUN bun run --filter @yousim/web build
 
-FROM oven/bun:1.1.38
+FROM oven/bun:1.3.6
 
 WORKDIR /app
 ENV NODE_ENV=production

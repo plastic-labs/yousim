@@ -160,7 +160,7 @@ export function neutralizeCwdEnv(cwd = process.cwd()): string[] {
   // them into one winner. Picking the winner would mean reproducing Bun's
   // precedence exactly, and it does not match the obvious reading: Bun ranks
   // .env.local ABOVE .env.<NODE_ENV>, and skips .env.local entirely when
-  // NODE_ENV is set. Any disagreement made the comparison below miss and left
+  // NODE_ENV=test. Any disagreement made the comparison below miss and left
   // the hostile value live — which is the whole point of the guard. Matching
   // against the set needs no agreement about order at all.
   const seen = new Map<string, Set<string>>();

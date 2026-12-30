@@ -284,6 +284,10 @@ please address the identity to affirm its identity based on the summary. only fo
   }
 }
 
+/** Ends where the user's words begin: Identity.stream() sends those as their own message. */
+const HAND_OVER =
+  "in general, humans don't like verbosity so keep your responses concise and to the point. you will now be connected to the user who instantiated you.\n\nuser: ";
+
 /**
  * Identity - Complex identity initialization and chat system
  */
@@ -314,7 +318,8 @@ export class Identity {
       this.assistantMessageTwo = prompt[3].content;
       this.userMessageThree = prompt[4].content;
       this.assistantMessageThree = prompt[5].content;
-      this.userMessageFour = prompt[6].content;
+      // One kept from before 0.2.1 has the first message on the end, and so does the history.
+      this.userMessageFour = prompt[6].content.startsWith(HAND_OVER) ? HAND_OVER : prompt[6].content;
     } else {
       // Generate prompt
       this.userMessageOne = "who are you?";
@@ -323,7 +328,7 @@ export class Identity {
       this.assistantMessageTwo = ""; // Will be generated
       this.userMessageThree = ""; // Will be set after generating message two
       this.assistantMessageThree = ""; // Will be generated
-      this.userMessageFour = `in general, humans don't like verbosity so keep your responses concise and to the point. you will now be connected to the user who instantiated you.\n\nuser: ${this.userInput}`;
+      this.userMessageFour = HAND_OVER;
     }
   }
 
@@ -372,9 +377,6 @@ export class Identity {
       response3 += chunk;
     }
     this.assistantMessageThree = this.removeAsteriskContent(response3);
-
-    // Set final user message
-    this.userMessageFour = `in general, humans don't like verbosity so keep your responses concise and to the point. you will now be connected to the user who instantiated you.\n\nuser: ${this.userInput}`;
   }
 
   getPrompt(): Message[] {

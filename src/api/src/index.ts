@@ -251,15 +251,13 @@ export const createApp = (opts?: AppOptions) => {
       const { session_id, command } = body as ManualRequest;
 
       try {
-        // Get session messages
-        const messages = await storage.getMessages(session_id, userId);
-
-        // Store user message
-        await storage.insertMessage(session_id, userId, command, true);
-
-        // Resolve session metadata (name)
         const session = await storage.getSession(session_id, userId);
-        const name = session?.metadata?.name || "";
+        if (!session) {
+          set.status = 404;
+          return { error: "Session not found" };
+        }
+        const name = session.metadata?.name || "";
+        const messages = await storage.getMessages(session_id, userId);
 
         // Convert messages to simulator history
         const simulatorHistory: Message[] = messages.map((msg) => ({
@@ -267,9 +265,11 @@ export const createApp = (opts?: AppOptions) => {
           content: msg.content,
         }));
 
-        // No reply yet, rather than no messages: a first attempt that failed has
-        // already stored its command, and the retry still needs the opening.
-        if (!simulatorHistory.some((m) => m.role === "assistant")) {
+        // A command that never got its reply, from the terminal or before 0.2.1,
+        // would be answered along with this one.
+        while (simulatorHistory[simulatorHistory.length - 1]?.role === "user") simulatorHistory.pop();
+
+        if (!simulatorHistory.length) {
           simulatorHistory.unshift(
             { role: "user", content: INITIAL_PROMPT },
             { role: "assistant", content: INITIAL_RESPONSE }
@@ -281,9 +281,12 @@ export const createApp = (opts?: AppOptions) => {
           history: [...simulatorHistory, { role: "user", content: command }],
         });
 
-        return await streamReply(simulator.stream({ abortSignal: request.signal }), request.signal, (text) =>
-          storage.insertMessage(session_id, userId, text, false)
-        );
+        // Both at the end: a command saved without its reply would be sent again
+        // along with the next one.
+        return await streamReply(simulator.stream({ abortSignal: request.signal }), request.signal, async (text) => {
+          await storage.insertMessage(session_id, userId, command, true);
+          await storage.insertMessage(session_id, userId, text, false);
+        });
       } catch (error: any) {
         logFailure("simulation", error, request);
         set.status = 500;
@@ -363,18 +366,6 @@ export const createApp = (opts?: AppOptions) => {
         // Store constructor response
         await storage.insertMessage(session_id, userId, constructorResponse, false);
 
-        // Generate and store summary
-        const summaryAgent = new Summary({
-          history: [
-            ...constructorHistory,
-            { role: "user", content: command },
-            { role: "assistant", content: constructorResponse },
-          ],
-        });
-
-        const summaryText = await summaryAgent.generate({ abortSignal: request.signal });
-        await storage.insertSummary(session_id, userId, summaryText);
-
         return new Response(constructorResponse, {
           headers: {
             "Content-Type": "text/plain",
@@ -407,7 +398,7 @@ export const createApp = (opts?: AppOptions) => {
 
         if (!summary) {
           set.status = 404;
-          return { error: "Summary not found" };
+          return { error: "Summary not found. POST /v1/construct/summary writes one." };
         }
 
         const identity = new Identity(summary.content, "");
@@ -441,7 +432,7 @@ export const createApp = (opts?: AppOptions) => {
 
         if (!summary) {
           set.status = 404;
-          return { error: "Summary not found" };
+          return { error: "Summary not found. POST /v1/construct/summary writes one." };
         }
 
         const session = await storage.getSession(session_id, userId);
@@ -677,7 +668,10 @@ export const createApp = (opts?: AppOptions) => {
       });
     })
     // SPA fallback - serve index.html for all unmatched routes
-    .get("/*", ({ status }) => {
+    .get("/*", ({ path, status }) => {
+      // An API caller expects an error it can read, not a page.
+      if (/^\/(api|v1)\//.test(path)) return status(404, { error: "Not found" });
+
       const page = webFile("index.html");
       if (!page) return status(404, "Not found"); // a host without a built page
 
