@@ -228,5 +228,5 @@ jobs:
           if [ "$(npm view "yousim@$version" version)" = "$version" ]; then
             echo "::notice::yousim@$version is already on npm, so there is nothing to publish."
           else
-            npm publish --dry-run
+            npm publish --dry-run --tag next # npm wants a tag named for a prerelease
           fi
