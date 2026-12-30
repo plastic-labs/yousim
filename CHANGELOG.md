@@ -12,6 +12,10 @@ independently, on purpose.
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-30
+
+Package version `0.2.0`. Contract version `0.1.0`, unchanged.
+
 ### Added
 
 - `sessionRoutes()`, for a host whose users call the model from the browser: the
@@ -36,6 +40,8 @@ independently, on purpose.
 - An empty line in the constructor asks again instead of being sent as an answer.
 - The README said an installed `yousim` runs with only Bun. It needs Node on `PATH`.
 - The server could look for its page outside its own package.
+- In the web page, text stays selected after dragging over it, and long words wrap
+  instead of being cut off.
 
 ## [0.1.0] — 2026-12-29
 
@@ -242,5 +248,6 @@ While the package is `0.x`, a minor bump may carry a breaking CLI or config
 change. Anything breaking is called out in its release section. Only the
 latest release is supported; see [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/plastic-labs/yousim/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/plastic-labs/yousim/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/plastic-labs/yousim/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/plastic-labs/yousim/releases/tag/v0.1.0
