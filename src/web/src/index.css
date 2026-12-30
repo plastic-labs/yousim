@@ -33,7 +33,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font-size: 16px;
+  font-size: 14px;
   padding: 16px;
 }
 
@@ -141,7 +141,7 @@ main {
 
 .terminal-line {
   overflow-wrap: anywhere;
-  line-height: 22px;
+  line-height: 19px;
   white-space: pre-wrap;
 }
 
@@ -156,7 +156,7 @@ main {
 .banner pre {
   margin: 0;
   padding: 0;
-  line-height: 20px;
+  line-height: 18px;
   color: var(--banner);
   font-family: "IBM Plex Mono", monospace;
 }
@@ -218,7 +218,7 @@ main {
   border: none;
   resize: none;
   outline: none;
-  font-size: 16px;
+  font-size: 14px;
   color: var(--prompt-input);
   caret-color: var(--prompt-default);
   background: var(--bg);

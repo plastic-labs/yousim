@@ -590,7 +590,6 @@ const App: React.FC<AppProps> = ({ api = localApi, commands = {}, notice, readOn
           <div id="social-buttons">
             <a href="https://x.com/plastic_labs" target="_blank" rel="noreferrer">x</a>
             <a href="https://github.com/plastic-labs" target="_blank" rel="noreferrer">gh</a>
-            <a href="https://discord.gg/plasticlabs" target="_blank" rel="noreferrer">dc</a>
           </div>
         </div>
         <div id="bar-2"></div>

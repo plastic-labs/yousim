@@ -12,6 +12,18 @@ independently, on purpose.
 
 ## [Unreleased]
 
+## [0.2.2] — 2026-12-30
+
+Package version `0.2.2`. Contract version `0.1.0`, unchanged.
+
+### Changed
+
+- The web page's text is smaller, so the intro and the prompt fit on a laptop screen.
+
+### Removed
+
+- The web page's Discord link. We no longer use that server, and it is now spam.
+
 ## [0.2.1] — 2026-12-30
 
 Package version `0.2.1`. Contract version `0.1.0`, unchanged.
