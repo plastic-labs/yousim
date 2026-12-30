@@ -195,7 +195,7 @@ export const createApi = (auth: () => Promise<Record<string, string>> = async ()
           : { headers: await buildHeaders() }
       );
 
-      // A server that keeps the choice to itself answers with this page instead.
+      // A server that keeps the choice to itself has no such address, and may answer with a page.
       if (res.status === 404 || res.headers.get('content-type')?.includes('html')) {
         throw new Error('This server does not let you choose the model.');
       }

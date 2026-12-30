@@ -126,6 +126,18 @@ describe("prompts", () => {
     expect(fake.calls[1]!.messages).toEqual(fake.calls[0]!.messages);
   });
 
+  test("a prompt kept by an older version does not repeat the first message", async () => {
+    const kept = new Identity("SUMMARY", "").getPrompt();
+    kept[6]!.content += "FIRST";
+    const identity = new Identity("SUMMARY", "SECOND", kept);
+    identity.history = [
+      { role: "user", content: "FIRST" },
+      { role: "assistant", content: "REPLY" },
+    ];
+    await read(identity.stream(options()));
+    expect(JSON.stringify(fake.calls[0]!.messages).split("FIRST")).toHaveLength(2);
+  });
+
   test("opening text", () => {
     const hash = createHash("sha256").update(INITIAL_PROMPT + INITIAL_RESPONSE).digest("hex");
     expect(hash.slice(0, 16)).toBe("b06dff8cebdafcea");

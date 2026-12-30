@@ -265,9 +265,11 @@ export const createApp = (opts?: AppOptions) => {
           content: msg.content,
         }));
 
-        // No reply yet, rather than no messages: up to 0.2.0 a first attempt that
-        // failed stored its command, and the retry still needs the opening.
-        if (!simulatorHistory.some((m) => m.role === "assistant")) {
+        // A command that never got its reply, from the terminal or before 0.2.1,
+        // would be answered along with this one.
+        while (simulatorHistory[simulatorHistory.length - 1]?.role === "user") simulatorHistory.pop();
+
+        if (!simulatorHistory.length) {
           simulatorHistory.unshift(
             { role: "user", content: INITIAL_PROMPT },
             { role: "assistant", content: INITIAL_RESPONSE }

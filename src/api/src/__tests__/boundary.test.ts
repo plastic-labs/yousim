@@ -462,6 +462,21 @@ describe("model calls", () => {
     }
   });
 
+  test("a command that never got its reply is not sent again with the next", async () => {
+    await withAccount(async (base, fake, db) => {
+      const { session_id } = (await (await fetch(`${base}/reset`, { method: "POST" })).json()) as {
+        session_id: string;
+      };
+      const store = new SqliteStorage(db); // as the terminal leaves it
+      await store.insertMessage(session_id, "local", "UNANSWERED", true);
+      store.close();
+      await (await fetch(`${base}/manual`, json({ session_id, command: "/locate ada" }))).text();
+      const sent = JSON.stringify(fake.calls[0]!.messages);
+      expect(sent).not.toContain("UNANSWERED");
+      expect(sent).toContain("welcome to the simulation");
+    });
+  }, 30_000);
+
   test("retrying a failed first command still sends the opening", async () => {
     await withAccount(async (base, fake) => {
       const { session_id } = (await (await fetch(`${base}/reset`, { method: "POST" })).json()) as {

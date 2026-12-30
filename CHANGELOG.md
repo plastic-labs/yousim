@@ -15,8 +15,8 @@ independently, on purpose.
 ### Changed
 
 - `POST /constructor` no longer writes a summary on every turn, which doubled its
-  model calls. Ask for one with `POST /v1/construct/summary`, before `/identity` or
-  `/chat`.
+  model calls. Ask for one with `POST /v1/construct/summary` before `/identity` or
+  `/chat`, and again after further turns: until then they use the older one.
 
 ### Fixed
 
