@@ -1,8 +1,8 @@
 /** The non-interactive commands as a script sees them: output and exit codes. */
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { hermeticEnv, type Hermetic } from "../../../../scripts/hermetic";
 
 const LAUNCHER = join(import.meta.dir, "..", "index.ts");
@@ -88,3 +88,41 @@ test.skipIf(process.platform !== "darwin")("`disconnect` says so when the keycha
   expect(gone.out).toContain("Disconnected.");
   expect(gone.code).toBe(0);
 });
+
+test("`web` opens the page, on another port when the usual one is taken", async () => {
+  // Fails harmlessly if something on this machine has 3000 already.
+  let taken: ReturnType<typeof Bun.serve> | undefined;
+  try {
+    taken = Bun.serve({ port: 3000, hostname: "127.0.0.1", fetch: () => new Response("someone else") });
+  } catch {}
+  // Stands in for the browser. Windows never finds one, and prints the address.
+  const opened = join(h.home, "opened");
+  for (const name of ["open", "xdg-open"]) {
+    writeFileSync(join(h.home, name), `#!/bin/sh\necho "$1" > '${opened}'\n`, { mode: 0o755 });
+  }
+  const proc = Bun.spawn([process.execPath, "--no-env-file", LAUNCHER, "web"], {
+    cwd: h.home,
+    env: { ...h.env, PATH: `${h.home}${delimiter}${process.env.PATH}` },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  try {
+    let out = "";
+    for await (const chunk of proc.stdout as unknown as AsyncIterable<Uint8Array>) {
+      out += new TextDecoder().decode(chunk);
+      if (/running at \S+\s/.test(out)) break;
+    }
+    const url = /running at (\S+)/.exec(out)![1]!;
+    expect(new URL(url).port).not.toBe("3000");
+    expect(await (await fetch(url)).text()).toContain('id="root"');
+    if (process.platform !== "win32") {
+      for (let i = 0; i < 100 && !existsSync(opened); i++) await Bun.sleep(50);
+      expect((await Bun.file(opened).text()).trim()).toBe(url);
+    }
+  } finally {
+    proc.kill();
+    await proc.exited;
+    taken?.stop(true);
+  }
+}, 30_000);

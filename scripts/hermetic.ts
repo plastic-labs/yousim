@@ -117,6 +117,7 @@ export function hermeticEnv(extra: Record<string, string> = {}): Hermetic {
     YOUSIM_DB: join(home, "yousim", "test.db"),
     // The one that cannot be undone from inside the process.
     YOUSIM_KEYCHAIN: "0",
+    YOUSIM_NO_UPDATE_CHECK: "1", // or a terminal test would ask npm
     ...extra,
   });
 

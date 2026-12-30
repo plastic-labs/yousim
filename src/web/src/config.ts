@@ -1,4 +1,5 @@
 import { version } from "../../launcher/package.json";
+import { MODES } from "../../core/src/commands";
 
 export const terminalConfig = {
   ascii: [
@@ -67,7 +68,7 @@ export const terminalOnly: Record<string, string> = {
   quit: "Close the tab to leave. The session is saved.",
 };
 
-export const modes = ["simulator", "constructor", "chat"] as const;
+export const modes = MODES;
 export type Mode = (typeof modes)[number];
 
 export const modeIntro: Partial<Record<Mode, string>> = {
@@ -76,21 +77,6 @@ export const modeIntro: Partial<Record<Mode, string>> = {
   chat:
     'Chat Mode\nPaste or type an identity summary, then press Enter (Shift+Enter for a new line).\nOr build one first with: mode constructor',
 };
-
-/** What each command's argument has to look like to be one. */
-const ARGUMENT: Record<string, RegExp> = {
-  mode: new RegExp(`^(${modes.join("|")})$`),
-  model: /[/:]|\d.*-|-.*\d/, // vendor/model, llama3.1:8b or gpt-4o
-  session: /^[\da-f][\da-f-]{3,}$/i,
-  sessions: /^[\da-f][\da-f-]{3,}$/i,
-};
-
-/**
- * Outside the simulator the line is talk: "help me choose" and "model trains"
- * are answers. There a command has to be the whole line, and look like one.
- */
-export const isWholeCommand = (name: string, args: string[], argument = ARGUMENT[name]) =>
-  args.length === 0 || (args.length === 1 && !!argument?.test(args[0]!));
 
 export const commandNames = [
   ...metaCommands.map(([name]) => name),

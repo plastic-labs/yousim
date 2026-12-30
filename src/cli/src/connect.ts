@@ -36,7 +36,7 @@ function describeStorage(where: "keychain" | "file"): string {
     : `Key stored in ${describeCredentialsFile()}.`;
 }
 
-async function openBrowser(url: string): Promise<boolean> {
+export async function openBrowser(url: string): Promise<boolean> {
   const cmd =
     process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
   // `node:child_process` rather than `Bun.spawn`, so this one function serves

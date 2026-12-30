@@ -26,9 +26,26 @@ yousim connect
 yousim
 ```
 
-Either runtime works, and you do not have to choose: the command runs on
-whichever of the two it finds. `bunx yousim` is the Bun spelling of the same
-thing.
+**The installed `yousim` command needs Node on your `PATH`**, even when Bun
+installed it. With only Bun, run `bunx yousim` instead; it needs no Node.
+
+With neither, download a single file that has everything inside (about 60-120 MB)
+from the [latest release](https://github.com/plastic-labs/yousim/releases/latest),
+where there is one for your system:
+
+```bash
+# macOS on Apple silicon; the others are darwin-x64, linux-x64, linux-arm64
+curl -fLo yousim https://github.com/plastic-labs/yousim/releases/latest/download/yousim-darwin-arm64
+chmod +x yousim
+./yousim
+```
+
+`SHA256SUMS` in the same release has the checksums. On macOS use `curl` as above:
+the files are not notarized, so one downloaded in a browser is blocked.
+
+An installed copy asks npm once a day whether a newer version exists, and says so
+at the next start. It installs nothing and sends nothing about you.
+`YOUSIM_NO_UPDATE_CHECK=1` turns it off, and `npx` and `bunx` never ask.
 
 Node 24 is the floor because YouSim keeps your conversations in SQLite and
 uses the runtime's built-in binding for it — `node:sqlite` on Node,
@@ -178,6 +195,9 @@ Only an exact first word counts, so `/locate chateau ruins` reaches the
 simulator and is not mistaken for the `chat` command. On the way out YouSim
 prints the session id and the command to resume it.
 
+The same commands work in the constructor and in chat. There a line that only
+starts like one, such as "help me choose", is still an answer.
+
 ## Modes
 
 `yousim` opens straight into the simulator. Switch with `mode` at the prompt:
@@ -257,7 +277,8 @@ Environment variables, all optional:
 | `YOUSIM_HOME`       | override the config and data directory outright            |
 | `YOUSIM_DB`         | database path override                                     |
 | `YOUSIM_KEYCHAIN=0` | never use the macOS Keychain; use the `0600` file instead   |
-| `PORT`              | port for `yousim server` (default 3000)                    |
+| `PORT`              | port for `yousim web` and `yousim server` (default 3000)   |
+| `YOUSIM_NO_UPDATE_CHECK=1` | never ask npm whether a newer version exists         |
 | `YOUSIM_ALLOWED_HOSTS` | other hostnames `yousim server` answers to, comma-separated (default: localhost and IP addresses only) |
 
 `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are respected when set. Both collapse to
@@ -271,7 +292,7 @@ Environment variables, all optional:
 | credential    | macOS Keychain, or `~/.yousim/credentials.json` (`0600`) |
 | config        | `~/.yousim/config.json`, `~/.yousim/.env`                |
 
-Nothing is uploaded anywhere. Model calls go straight from your machine to the
+Nothing of yours is uploaded anywhere. Model calls go straight from your machine to the
 provider you configured.
 
 ```bash
@@ -290,7 +311,8 @@ yousim connect      Link an OpenRouter account (OAuth, no key to paste)
 yousim disconnect   Forget the stored key
 yousim sessions     List saved sessions
 yousim resume [id]  Resume a session (picker if no id given)
-yousim server       Start the local API server + web frontend
+yousim web          Open YouSim in your browser, with the same sessions
+yousim server       Start the local API server + web frontend, without opening it
 yousim config       Show current configuration and where each value came from
 
   -p, --port <port>   Server port (default: 3000)
@@ -298,9 +320,13 @@ yousim config       Show current configuration and where each value came from
   -h, --help          Show help
 ```
 
-## Local server
+## In the browser
 
-`yousim server` runs a local HTTP API and serves the web frontend from the same
+`yousim web` opens YouSim in your browser. It shows the sessions you started in
+the terminal, and the other way round. If port 3000 is taken it picks a free one.
+
+`yousim server` is the same without opening anything, and always uses the port
+you gave it. It runs a local HTTP API and serves the web frontend from the same
 origin. It is the same single-user, no-auth, own-credential arrangement as the
 CLI — not a deployment target, and with no notion of accounts.
 

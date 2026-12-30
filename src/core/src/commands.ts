@@ -71,6 +71,23 @@ export function parseInput(input: string, names: Iterable<string>): ParsedInput 
   return { kind: "simulation", text: raw };
 }
 
+export const MODES = ["simulator", "constructor", "chat"] as const;
+
+/** What each command's argument has to look like to be one. */
+const ARGUMENT: Record<string, RegExp> = {
+  mode: new RegExp(`^(${MODES.join("|")})$`),
+  model: /[/:]|\d.*-|-.*\d/, // vendor/model, llama3.1:8b or gpt-4o
+  session: /^[\da-f][\da-f-]{3,}$/i,
+  sessions: /^[\da-f][\da-f-]{3,}$/i,
+};
+
+/**
+ * Outside the simulator the line is talk: "help me choose" and "model trains"
+ * are answers. There a command has to be the whole line, and look like one.
+ */
+export const isWholeCommand = (name: string, args: string[], argument = ARGUMENT[name]) =>
+  args.length === 0 || (args.length === 1 && !!argument?.test(args[0]!));
+
 /** Index a registry by name and alias, rejecting collisions. */
 export function buildRegistry(commands: MetaCommand[]): Map<string, MetaCommand> {
   const map = new Map<string, MetaCommand>();
@@ -91,8 +108,13 @@ export function buildRegistry(commands: MetaCommand[]): Map<string, MetaCommand>
   return map;
 }
 
-/** Render `help` from the live registry, so it can't advertise what doesn't exist. */
-export function renderHelp(registry: Map<string, MetaCommand>): string {
+/**
+ * Render `help` from the live registry, so it can't advertise what doesn't exist.
+ *
+ * `talk` is for a mode without the simulator: it replaces the lines about the
+ * simulator's commands and says what any other input does there.
+ */
+export function renderHelp(registry: Map<string, MetaCommand>, talk?: string): string {
   const seen = new Set<MetaCommand>();
   const rows: [string, string][] = [];
   for (const cmd of registry.values()) {
@@ -104,6 +126,8 @@ export function renderHelp(registry: Map<string, MetaCommand>): string {
   rows.sort((a, b) => a[0].localeCompare(b[0]));
 
   const width = Math.max(...rows.map(([n]) => n.length));
+  const commands = ["commands:", ...rows.map(([n, d]) => `  ${n.padEnd(width)}  ${d}`), ""];
+  if (talk) return [...commands, talk].join("\n");
   const lines = [
     "simulation commands (sent to the simulator):",
     "  /locate    pinpoint an identity in the latent space",
@@ -113,9 +137,7 @@ export function renderHelp(registry: Map<string, MetaCommand>): string {
     "  /request   solicit artifacts, objects, code, art from the simulation",
     "  /[create]  invent your own command",
     "",
-    "commands:",
-    ...rows.map(([n, d]) => `  ${n.padEnd(width)}  ${d}`),
-    "",
+    ...commands,
     "[Enter] on an empty line lets the searcher choose the next command.",
   ];
   return lines.join("\n");

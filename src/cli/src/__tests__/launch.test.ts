@@ -526,6 +526,75 @@ describe.skipIf(!!skip)("when something goes wrong mid-session", () => {
     }
   }, 30_000);
 
+  test("the constructor answers commands, and still takes an answer that starts like one", async () => {
+    const fake = startFakeProvider();
+    const dir = mkdtempSync(join(tmpdir(), "yousim-export-"));
+    const pty = launchPty([], { YOUSIM_MODE: "constructor", ...fakeProviderEnv(fake) }, dir);
+    try {
+      await pty.expect(/What name should this identity have\?/);
+      pty.send("help");
+      await pty.expect(/export [^]*Type "done" when finished\.[^]*have\?/);
+      expect(pty.transcript()).not.toContain("/locate");
+      pty.send("export");
+      await pty.expect(/nothing to export yet/);
+      expect(fake.calls).toEqual([]);
+
+      fake.reply = "Q-ONE";
+      pty.send("ada");
+      await pty.expect(/Q-ONE[^]*constructor> /);
+      pty.send("mode");
+      await pty.expect(/current mode: constructor/);
+      pty.send("model other-1");
+      await pty.expect(/model: other-1/);
+      expect(fake.calls.length).toBe(1);
+      fake.reply = "Q-TWO";
+      pty.send("help me choose");
+      await pty.expect(/Q-TWO[^]*constructor> /);
+      expect(fake.calls[1]!.messages.slice(-1)[0]!.content).toBe("help me choose");
+      pty.send("export");
+      await pty.expect(/Wrote 4 messages to yousim-ada-/);
+      const [file] = readdirSync(dir);
+      expect(readFileSync(join(dir, file!), "utf8")).toContain("> help me choose");
+
+      // Straight to chat with the identity just built, on the model just chosen.
+      fake.reply = "THE-SUMMARY";
+      pty.send("done");
+      await pty.expect(/Would you like to chat/);
+      pty.send("mode chat");
+      await pty.expect(/Initializing identity[^]*ada> /);
+      fake.reply = "HELLO";
+      pty.send("hi");
+      await pty.expect(/HELLO[^]*ada> /);
+      expect(fake.calls.slice(-1)[0]!.model).toBe("other-1");
+      expect(JSON.stringify(fake.calls.slice(-1)[0]!.messages)).toContain("THE-SUMMARY");
+
+      pty.send("reset");
+      await pty.expect(/Starting over\.[^]*Paste or type the identity summary/);
+      pty.send("exit");
+      expect(await pty.exited).toBe(0);
+    } finally {
+      await pty.close();
+      fake.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("chat answers a command where it waits for a paste, with one Enter", async () => {
+    const pty = launchPty([], { YOUSIM_MODE: "chat" });
+    try {
+      await pty.expect(/Paste or type the identity summary/);
+      pty.send("help");
+      await pty.expect(/export [^]*Anything else goes to the identity\./);
+      // The same word at the top of a paste is part of the paste.
+      pty.type("help\nis what she offers.\n\n");
+      await pty.expect(/Identity name: /);
+      pty.send("mode constructor");
+      await pty.expect(/What name should this identity have\?/);
+    } finally {
+      await pty.close();
+    }
+  });
+
   test("a blank reply is not saved, and a cut-off one is", async () => {
     const fake = startFakeProvider();
     const pty = launchPty([], fakeProviderEnv(fake));

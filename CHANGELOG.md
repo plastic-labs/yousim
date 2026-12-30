@@ -16,6 +16,23 @@ independently, on purpose.
 
 - `sessionRoutes()`, for a host whose users call the model from the browser: the
   session routes without the model ones, plus `POST /messages` to save a turn.
+- `yousim web`: opens the web page in your browser, on a free port when 3000 is
+  taken.
+- **Every command works in constructor and chat mode in the terminal.** `help`,
+  `mode`, `export`, `sessions`, `reset` and the rest were simulator-only; elsewhere
+  they went to the model as an answer.
+- Standalone binaries for macOS, Linux and Windows, which need neither Node nor Bun
+  and serve the web page too.
+- A notice when a newer version is on npm, checked at most once a day.
+  `YOUSIM_NO_UPDATE_CHECK=1` turns it off.
+- Releases are published from GitHub Actions, with npm provenance.
+
+### Fixed
+
+- `model <id>` lasts through a switch of mode in the terminal.
+- An empty line in the constructor asks again instead of being sent as an answer.
+- The README said an installed `yousim` runs with only Bun. It needs Node on `PATH`.
+- The server could look for its page outside its own package.
 
 ## [0.1.0] — 2026-12-29
 

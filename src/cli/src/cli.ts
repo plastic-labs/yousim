@@ -43,12 +43,14 @@ import {
   tooLong,
   neutralizeCwdEnv,
   parseInput,
+  isWholeCommand,
+  MODES,
   buildRegistry,
   renderHelp,
   describeModel,
   checkModelId,
 } from "@yousim/core";
-import type { MetaCommand } from "@yousim/core";
+import type { MetaCommand, MetaCommandResult } from "@yousim/core";
 
 // The launcher already does this, but `yousim-cli` is its own bin and this
 // module is importable directly, so the guard belongs at both entry points.
@@ -64,6 +66,7 @@ neutralizeCwdEnv();
 // still wins, so CI and one-off overrides need no disconnect.
 useConnectedAccount();
 import * as readline from "readline";
+import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import chalk from "chalk";
 
@@ -120,8 +123,10 @@ const PASTE_SETTLE_MS = 200;
  * A pause can fall between paragraphs too, on a slow connection. Bracketed paste
  * asks the terminal to mark where a paste starts and stops, which settles it; the
  * pause alone is the fallback for terminals that do not.
+ *
+ * A first line that is a command needs no blank line, only nothing behind it.
  */
-function readPaste(rl: readline.Interface): Promise<string> {
+function readPaste(rl: readline.Interface, isCommand: (line: string) => boolean): Promise<string> {
   return new Promise((resolve) => {
     const lines: string[] = [];
     let settle: ReturnType<typeof setTimeout> | undefined;
@@ -146,7 +151,8 @@ function readPaste(rl: readline.Interface): Promise<string> {
     };
     const settleIfBlank = () => {
       clearTimeout(settle);
-      if (lines[lines.length - 1] !== "") return;
+      const command = lines.length === 1 && isCommand(lines[0]!);
+      if (lines[lines.length - 1] !== "" && !command) return;
       settle = setTimeout(() => {
         if (pasting || rl.line) return;
         stop();
@@ -285,21 +291,25 @@ class Recorder {
 // untouched, so `/locate chateau ruins` is never swallowed.
 
 interface CommandDeps {
-  rl: readline.Interface;
-  /** Null until an identity is named — the launch prompt has no session yet. */
-  recorder: () => Recorder | null;
+  mode: Mode;
+  /** What `export` writes. Null until there is something to write. */
+  transcript: () => Promise<{ id: string; name: string; messages: Message[] } | null>;
   options: () => ModelConfig;
-  setModel: (model: string) => void;
-  switchTo: (sessionId: string) => void;
-  resetSession: () => Promise<void>;
+  reset: () => Promise<MetaCommandResult> | MetaCommandResult;
 }
+
+/** What `help` says about any other input, in the modes without the simulator. */
+const TALK: Partial<Record<Mode, string>> = {
+  constructor: 'Anything else is your answer. Type "done" when finished.',
+  chat: "Anything else goes to the identity.",
+};
 
 export function baseCommands(deps: CommandDeps): MetaCommand[] {
   const cmds: MetaCommand[] = [
     {
       name: "help",
       description: "show this list",
-      run: () => ({ output: renderHelp(registryRef!) }),
+      run: () => ({ output: renderHelp(buildRegistry(cmds), TALK[deps.mode]) }),
     },
     {
       name: "clear",
@@ -317,43 +327,32 @@ export function baseCommands(deps: CommandDeps): MetaCommand[] {
         }
         const full = await expandSessionId(args[0]!);
         if (!full) return { output: `No session matching "${args[0]}".` };
-        deps.switchTo(full);
+        pendingSessionId = full;
         return { exit: true, output: `Switching to ${full.slice(0, 8)}…` };
       },
     },
     {
       name: "reset",
       description: "start a new session",
-      run: async () => {
-        // Reachable at the launch prompt, where there is nothing to reset.
-        if (!deps.recorder()) {
-          return { output: "no session to reset yet — name an identity first." };
-        }
-        await deps.resetSession();
-        // No `exit` here, unlike its two siblings: the recorder is swapped in
-        // place, so there is nothing to re-enter. Exiting dropped the user to
-        // a shell holding a session they had just been told was new.
-        return { output: "New session." };
-      },
+      run: () => deps.reset(),
     },
     {
       name: "export",
       description: "write this session's transcript to a file",
       run: async () => {
-        const r = deps.recorder();
-        if (!r) {
+        const t = await deps.transcript();
+        if (!t) {
           return { output: "nothing to export yet — name an identity first." };
         }
-        const msgs = await r.history();
-        const name = String(r.session.metadata?.name ?? "").replace(/[^\w.-]+/g, "-").slice(0, 40);
+        const name = t.name.replace(/[^\w.-]+/g, "-").slice(0, 40);
         // The id keeps two sessions with one name from overwriting each other.
-        const file = `yousim-${name}-${r.session.id.slice(0, 8)}.txt`;
-        const body = msgs
+        const file = `yousim-${name}-${t.id.slice(0, 8)}.txt`;
+        const body = t.messages
           .map((m) => `${m.role === "user" ? ">" : ""} ${m.content}`.trim())
           .join("\n\n");
         // `node:fs` rather than `Bun.write`: the same call on both runtimes.
         await writeFile(file, body + "\n");
-        return { output: `Wrote ${msgs.length} messages to ${file}` };
+        return { output: `Wrote ${t.messages.length} messages to ${file}` };
       },
     },
     {
@@ -366,7 +365,8 @@ export function baseCommands(deps: CommandDeps): MetaCommand[] {
         const wanted = args.join(" ");
         const check = checkModelId(provider, wanted);
         if (!check.ok) return { output: `  ${check.reason}` };
-        deps.setModel(wanted);
+        opts.model = wanted;
+        process.env.MODEL = wanted; // the next mode reads its model again
         return { output: `model: ${wanted}` };
       },
     },
@@ -385,9 +385,9 @@ export function baseCommands(deps: CommandDeps): MetaCommand[] {
       run: (args) => {
         const wanted = args[0];
         if (!wanted) {
-          return { output: `current mode: ${process.env.YOUSIM_MODE ?? "simulator"}` };
+          return { output: `current mode: ${deps.mode}` };
         }
-        if (!["simulator", "constructor", "chat"].includes(wanted)) {
+        if (!MODES.includes(wanted as Mode)) {
           return { output: `unknown mode "${wanted}" — simulator, constructor, or chat` };
         }
         // Switching rebuilds the agents, so leave the loop and re-enter. The
@@ -407,9 +407,65 @@ export function baseCommands(deps: CommandDeps): MetaCommand[] {
   return cmds;
 }
 
-// `help` renders from the live registry, so it can never advertise a command
-// that isn't wired — which is how `share` ended up documented but missing.
-let registryRef: Map<string, MetaCommand> | null = null;
+/** The running mode's commands. One set for every mode, so none is a dead end. */
+function commandsFor(deps: CommandDeps) {
+  const registry = buildRegistry(baseCommands(deps));
+
+  /** Run one meta-command. True means "leave the current loop". */
+  const run = async (cmd: string, args: string[]) => {
+    let result;
+    try {
+      result = await registry.get(cmd)!.run(args);
+    } catch (error: any) {
+      // A folder that can't be written to must not end the conversation.
+      console.error(theme.info(`  ${cmd} failed: ${error.message}`));
+      return false;
+    }
+    if (result.clear) console.clear();
+    if (result.output) console.log(result.output);
+    return result.exit === true;
+  };
+
+  /** The command this line is, where a line is an answer unless it is only a command. */
+  const whole = (line: string) => {
+    const parsed = parseInput(line, registry.keys());
+    return parsed.kind === "meta" && isWholeCommand(parsed.name, parsed.args) ? parsed : null;
+  };
+
+  /** The next line meant for the model, or null once a command leaves the mode. */
+  const talk = async (rl: readline.Interface, prompt: string, kind?: "name") => {
+    for (;;) {
+      const input = await readInput(rl, prompt, kind);
+      const command = whole(input);
+      if (!command) {
+        if (input) return input;
+      } else if (await run(command.name, command.args)) return null;
+    }
+  };
+
+  return { registry, run, whole, talk };
+}
+
+/** Commands for the two modes that keep their conversation only in memory. */
+function unsavedMode(
+  mode: Mode,
+  options: ModelConfig,
+  transcript: () => { name: string; messages: Message[] }
+) {
+  const id = randomUUID();
+  return commandsFor({
+    mode,
+    options: () => options,
+    transcript: async () => {
+      const t = transcript();
+      return t.messages.length ? { id, ...t } : null;
+    },
+    reset: () => {
+      pendingMode = mode;
+      return { exit: true, output: "Starting over." };
+    },
+  });
+}
 
 // What the current loop wants done *after* it ends. Switching either the mode
 // or the session rebuilds the agents, so the command cannot do the switch
@@ -443,46 +499,35 @@ async function runSimulator(rl: readline.Interface, resumeId?: string) {
   // The commands still close over this session's recorder and options; they
   // reach them through thunks, which is what lets the registry outlive the
   // moment the recorder is created.
-  const registry = buildRegistry(
-    baseCommands({
-      rl,
-      recorder: () => recorder,
-      options: () => agentOptions,
-      setModel: (m) => {
-        agentOptions.model = m;
+  const { registry, run: runMeta } = commandsFor({
+    mode: "simulator",
+    transcript: async () =>
+      recorder && {
+        id: recorder.session.id,
+        name: String(recorder.session.metadata?.name ?? ""),
+        messages: await recorder.history(),
       },
-      switchTo: (id) => {
-        pendingSessionId = id;
-      },
-      resetSession: async () => {
-        // Opened first: if that fails, this session is still being saved.
-        const next = await Recorder.start("simulator", name);
-        recorder?.close();
-        recorder = next;
-        // A new session the agents cannot see the old one from. Swapping the
-        // recorder alone would keep replaying the previous conversation into
-        // every prompt while writing to a file that claims to be fresh.
-        simulator.history = [];
-        gaslitClaude.history = [];
-      },
-    })
-  );
-  registryRef = registry;
-
-  /** Run one meta-command. True means "leave the current loop". */
-  const runMeta = async (cmd: string, args: string[]) => {
-    let result;
-    try {
-      result = await registry.get(cmd)!.run(args);
-    } catch (error: any) {
-      // A folder that can't be written to must not end the conversation.
-      console.error(theme.info(`  ${cmd} failed: ${error.message}`));
-      return false;
-    }
-    if (result.clear) console.clear();
-    if (result.output) console.log(result.output);
-    return result.exit === true;
-  };
+    options: () => agentOptions,
+    reset: async () => {
+      // Reachable at the launch prompt, where there is nothing to reset.
+      if (!recorder) {
+        return { output: "no session to reset yet — name an identity first." };
+      }
+      // Opened first: if that fails, this session is still being saved.
+      const next = await Recorder.start("simulator", name);
+      recorder.close();
+      recorder = next;
+      // A new session the agents cannot see the old one from. Swapping the
+      // recorder alone would keep replaying the previous conversation into
+      // every prompt while writing to a file that claims to be fresh.
+      simulator.history = [];
+      gaslitClaude.history = [];
+      // No `exit` here: the recorder is swapped in place, so there is nothing
+      // to re-enter. Exiting dropped the user to a shell holding a session
+      // they had just been told was new.
+      return { output: "New session." };
+    },
+  });
 
   if (resumeId) {
     const resumed = await Recorder.resume(resumeId);
@@ -634,10 +679,15 @@ async function runConstructor(rl: readline.Interface): Promise<{ summary: string
   console.log(theme.info("\nIdentity Constructor"));
   console.log(theme.info('Build a new identity through conversation. Type "done" when finished.\n'));
 
-  const name = await readInput(rl, theme.constructor("What name should this identity have? "), "name");
-  if (name === "exit") return null;
-
   const constructorHistory: Message[] = [];
+  const { talk } = unsavedMode("constructor", agentOptions, () => ({
+    name: constructorHistory[0]?.content ?? "",
+    messages: constructorHistory,
+  }));
+
+  const name = await talk(rl, theme.constructor("What name should this identity have? "), "name");
+  if (name === null) return null;
+
   const constructor = new Constructor({ history: [] });
 
   // First message is the name
@@ -660,9 +710,8 @@ async function runConstructor(rl: readline.Interface): Promise<{ summary: string
   // call hands the prompt back instead of ending it.
   let summaryText = "";
   while (true) {
-    const input = await readInput(rl, constructorPrompt);
-
-    if (input === "exit") return null;
+    const input = await talk(rl, constructorPrompt);
+    if (input === null) return null;
 
     if (input === "done") {
       console.log(theme.info("\nGenerating identity summary..."));
@@ -703,16 +752,21 @@ async function runConstructor(rl: readline.Interface): Promise<{ summary: string
   }
 
   process.stdout.write("\n\n");
+  constructorHistory.push({ role: "assistant", content: summaryText }); // so `export` has it
 
   console.log(theme.info("Identity summary generated."));
 
   // Ask if they want to chat
-  const chatChoice = await readInput(
+  const chatChoice = await talk(
     rl,
     theme.info("Would you like to chat with this identity? (yes/no) ")
   );
 
-  if (chatChoice === "yes" || chatChoice === "y") {
+  // `mode chat` here means this identity, whose summary exists nowhere else.
+  const switched = chatChoice === null && pendingMode === "chat";
+  if (switched) pendingMode = null;
+
+  if (switched || chatChoice === "yes" || chatChoice === "y") {
     return { summary: summaryText, name };
   }
 
@@ -726,13 +780,23 @@ async function runChat(rl: readline.Interface, summary?: string, identityName?: 
 
   let activeSummary = summary;
   let name = identityName || "";
+  let identity: Identity | undefined;
+  const { talk, whole, run } = unsavedMode("chat", agentOptions, () => ({
+    name,
+    messages: identity?.history ?? [],
+  }));
 
   if (!activeSummary) {
     console.log(theme.info("\nChat Mode"));
     console.log(theme.info("Paste or type the identity summary, then press Enter twice when done:\n"));
 
     for (;;) {
-      activeSummary = await readPaste(rl);
+      activeSummary = await readPaste(rl, (line) => whole(line) !== null);
+      const command = activeSummary.includes("\n") ? null : whole(activeSummary);
+      if (command) {
+        if (await run(command.name, command.args)) return;
+        continue;
+      }
       const problem = tooLong("input", activeSummary);
       if (!problem) break;
       console.log(theme.info(`  ${problem} Paste a shorter one:`));
@@ -743,21 +807,21 @@ async function runChat(rl: readline.Interface, summary?: string, identityName?: 
       return;
     }
 
-    while (!name) {
-      name = await readInput(rl, theme.identity("Identity name: "), "name");
-    }
+    const typed = await talk(rl, theme.identity("Identity name: "), "name");
+    if (typed === null) return;
+    name = typed;
   }
 
   console.log(theme.info("\nInitializing identity (this may take a moment)..."));
 
   // As in the constructor: the summary exists only here, so a failed model call
   // asks again rather than ending the chat.
-  let identity: Identity;
   let firstInput: string;
   let responseText = "";
   while (true) {
-    firstInput = await readInput(rl, theme.identity(`${name}> `));
-    if (firstInput === "exit") return;
+    const typed = await talk(rl, theme.identity(`${name}> `));
+    if (typed === null) return;
+    firstInput = typed;
 
     identity = new Identity(activeSummary, firstInput);
     responseText = "";
@@ -783,10 +847,8 @@ async function runChat(rl: readline.Interface, summary?: string, identityName?: 
   // Chat loop
   const chatPrompt = theme.identity(`${name}> `);
   while (true) {
-    const input = await readInput(rl, chatPrompt);
-
-    if (input === "exit") return;
-    if (!input) continue;
+    const input = await talk(rl, chatPrompt);
+    if (input === null) return;
 
     identity.userInput = input;
     responseText = "";
@@ -974,7 +1036,7 @@ async function sessionLoop(
  * Which mode to open in. Persisted so `mode` survives the process restart
  * that switching requires, mirroring how the original stored it client-side.
  */
-type Mode = "simulator" | "constructor" | "chat";
+type Mode = (typeof MODES)[number];
 
 function initialMode(): Mode {
   const stored = process.env.YOUSIM_MODE;

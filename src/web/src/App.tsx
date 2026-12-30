@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api as localApi, type Api } from './api';
-import { parseInput } from '../../core/src/commands';
+import { isWholeCommand, parseInput } from '../../core/src/commands';
 import {
   terminalConfig, simCommands, metaCommands, commandNames, terminalOnly, keyHints,
-  modes, modeIntro, isWholeCommand, type Mode,
+  modes, modeIntro, type Mode,
 } from './config';
 import './index.css';
 

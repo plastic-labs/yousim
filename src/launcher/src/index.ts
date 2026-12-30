@@ -99,11 +99,13 @@ Usage:
   yousim disconnect   Forget the stored key
   yousim sessions     List saved sessions
   yousim resume [id]  Resume a session (picker if no id given)
-  yousim server       Start the API server + frontend
+  yousim web          Open YouSim in your browser, with the same sessions
+  yousim server       Start the API server + frontend, without opening it
   yousim config       Show current configuration and where each value came from
 
 Options:
-  -p, --port <port>   Set server port (default: 3000)
+  -p, --port <port>   Set server port (default: 3000; "web" picks a free one
+                      if that is taken)
       --headless      With "connect": print a URL and paste the code back,
                       for SSH sessions and containers
   -v, --version       Show version
@@ -136,6 +138,8 @@ Environment:
                       to anyone who can reach the port.
   YOUSIM_DB           Database path override
   YOUSIM_HOME         Override the config and data directory outright
+  YOUSIM_NO_UPDATE_CHECK=1
+                      Never ask npm whether a newer version exists
   YOUSIM_KEYCHAIN=0   Never use the macOS Keychain; store keys in a 0600 file
 
 Data:
@@ -218,6 +222,10 @@ const printConfig = async (resolution: import("./config").Resolution) => {
   const { connectionStatus } = await import("@yousim/cli/connect");
   console.log("");
   connectionStatus();
+
+  const { savedNotice } = await import("./update");
+  const notice = savedNotice();
+  if (notice) console.log(`\n${notice}`);
 };
 
 if (command === "-v" || command === "--version" || command === "version") {
@@ -275,6 +283,14 @@ const main = async () => {
     return;
   }
 
+  if (command === "web") {
+    const { startServer } = await import("@yousim/api");
+    const { openBrowser } = await import("@yousim/cli/connect");
+    const url = await startServer({ anyPort: true });
+    if (!(await openBrowser(url))) console.log(`Couldn't open a browser. Open ${url} yourself.`);
+    return;
+  }
+
   if (command === "server") {
     const { startServer } = await import("@yousim/api");
     // Awaited: startServer resolves once the socket is actually up and has
@@ -292,6 +308,12 @@ const main = async () => {
     console.error(`Unknown option: ${command}\nRun \`yousim --help\` for usage.`);
     process.exit(2);
   }
+
+  // Before the session and never during it: the transcript is the product.
+  const { savedNotice, checkForUpdate } = await import("./update");
+  const notice = savedNotice();
+  if (notice) console.log(notice);
+  void checkForUpdate();
 
   const { runCli } = await import("@yousim/cli");
   await runCli();
