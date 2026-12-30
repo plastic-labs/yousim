@@ -39,7 +39,7 @@ jobs:
           cp .pack/yousim-*.tgz .pack/bin/yousim-* release/
           codesign --verify --strict release/yousim-darwin-arm64
           test "v$(arch -x86_64 release/yousim-darwin-x64 --version)" = "$GITHUB_REF_NAME"
-          cd release && shasum -a 256 yousim-* > SHA256SUMS && cat SHA256SUMS
+          cd release && shasum -a 256 yousim-{darwin,linux,windows}-* > SHA256SUMS && cat SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release

@@ -93,9 +93,10 @@ test("`web` opens the page, on another port when the usual one is taken", async 
   // Fails harmlessly if something on this machine has 3000 already.
   let taken: ReturnType<typeof Bun.serve> | undefined;
   try {
-    taken = Bun.serve({ port: 3000, hostname: "127.0.0.1", fetch: () => new Response("someone else") });
+    // Every address, not just loopback: macOS would let us bind over this one.
+    taken = Bun.serve({ port: 3000, hostname: "0.0.0.0", fetch: () => new Response("someone else") });
   } catch {}
-  // Stands in for the browser. Windows never finds one, and prints the address.
+  // Stands in for the browser. Windows opens one by full path, so not there.
   const opened = join(h.home, "opened");
   for (const name of ["open", "xdg-open"]) {
     writeFileSync(join(h.home, name), `#!/bin/sh\necho "$1" > '${opened}'\n`, { mode: 0o755 });

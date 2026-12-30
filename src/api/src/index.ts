@@ -1,6 +1,6 @@
 import { t } from "elysia";
 import { node } from "@elysiajs/node";
-import { createServer } from "net";
+import { connect } from "net";
 import path from "path";
 import { existsSync, readFileSync } from "fs";
 import {
@@ -16,6 +16,7 @@ import {
   useConnectedAccount,
   checkModelId,
   describeModel,
+  resolveDbPath,
   resolveModel,
   resolveProvider,
 } from "@yousim/core";
@@ -676,13 +677,16 @@ export const createApp = (opts?: AppOptions) => {
       });
     })
     // SPA fallback - serve index.html for all unmatched routes
-    .get("/*", () => {
+    .get("/*", ({ status }) => {
+      const page = webFile("index.html");
+      if (!page) return status(404, "Not found"); // a host without a built page
+
       // `readFileSync` rather than `Bun.file`. A `BunFile` is a Bun-only lazy
       // handle that only the Bun adapter knows how to unwrap; under the Node
       // adapter it would serialize as an empty object and the UI would load a
       // blank page. index.html is a few KB, so reading it costs nothing worth
       // measuring.
-      return new Response(webFile("index.html"), {
+      return new Response(page, {
         headers: { "Content-Type": "text/html; charset=utf-8" },
       });
     });
@@ -713,12 +717,16 @@ export const localServer = () =>
       body: t.Object({ model: t.String({ pattern: "\\S" }) }),
     });
 
-/** The usual port, or 0 (any free one) when something else has it. */
-const usualPortOrFree = (hostname: string) =>
+/**
+ * The usual port, or 0 (any free one) when something else has it. Asked by
+ * connecting: macOS lets us bind 127.0.0.1 over a program that listens on every
+ * address, which would put our page where theirs was.
+ */
+const usualPortOrFree = () =>
   new Promise<number>((resolve) => {
-    const probe = createServer();
-    probe.once("error", () => resolve(0));
-    probe.listen(DEFAULT_PORT, hostname, () => probe.close(() => resolve(DEFAULT_PORT)));
+    const probe = connect(DEFAULT_PORT, "127.0.0.1");
+    probe.once("connect", () => (probe.destroy(), resolve(0)));
+    probe.once("error", () => resolve(DEFAULT_PORT));
   });
 
 /**
@@ -755,7 +763,7 @@ export const startServer = async ({ anyPort = false } = {}) => {
   const port = process.env.PORT
     ? Number(process.env.PORT)
     : anyPort
-      ? await usualPortOrFree(hostname)
+      ? await usualPortOrFree()
       : DEFAULT_PORT;
 
   const url = await new Promise<string>((resolve, reject) => {
@@ -793,7 +801,7 @@ export const startServer = async ({ anyPort = false } = {}) => {
   });
 
   console.log(`YouSim API is running at ${url}`);
-  console.log(`Storage: ${process.env.YOUSIM_DB ?? "~/.yousim/yousim.db"}`);
+  console.log(`Storage: ${resolveDbPath()}`);
   return url;
 };
 

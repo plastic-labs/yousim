@@ -195,8 +195,13 @@ Only an exact first word counts, so `/locate chateau ruins` reaches the
 simulator and is not mistaken for the `chat` command. On the way out YouSim
 prints the session id and the command to resume it.
 
-The same commands work in the constructor and in chat. There a line that only
-starts like one, such as "help me choose", is still an answer.
+The same commands work in the constructor and in chat, with two differences:
+
+- A line that only starts like a command, such as "help me choose", is still an
+  answer. So is `model` with a plain word: give an id with a `/`, a `:`, or a digit
+  and a dash.
+- These two modes do not save the conversation. A command that would drop it asks
+  first, and `export` writes it to a file. `reset` in chat keeps the identity.
 
 ## Modes
 
@@ -219,8 +224,9 @@ mode                 # report the current one
 
 ## Sessions persist
 
-Conversations are written to SQLite as they happen, one exchange at a time, so
-killing the process loses at most the turn in flight.
+Simulator conversations are written to SQLite as they happen, one exchange at a
+time, so killing the process loses at most the turn in flight. In the browser that
+is true of all three modes; in the terminal, constructor and chat are not saved.
 
 ```bash
 npx yousim sessions        # list saved sessions

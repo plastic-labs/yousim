@@ -75,7 +75,7 @@ export const MODES = ["simulator", "constructor", "chat"] as const;
 
 /** What each command's argument has to look like to be one. */
 const ARGUMENT: Record<string, RegExp> = {
-  mode: new RegExp(`^(${MODES.join("|")})$`),
+  mode: new RegExp(`^(${MODES.join("|")})$`, "i"),
   model: /[/:]|\d.*-|-.*\d/, // vendor/model, llama3.1:8b or gpt-4o
   session: /^[\da-f][\da-f-]{3,}$/i,
   sessions: /^[\da-f][\da-f-]{3,}$/i,

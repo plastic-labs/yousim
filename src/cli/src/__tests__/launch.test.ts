@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchPty, ptyReason } from "./pty";
 import { fakeProviderEnv, startFakeProvider } from "./fake-provider";
-import { MAX_NAME_LENGTH } from "@yousim/core";
+import { MAX_NAME_LENGTH, SqliteStorage } from "@yousim/core";
 import { SqliteDatabase } from "@yousim/core/storage/driver";
 
 const skip = ptyReason();
@@ -529,7 +529,8 @@ describe.skipIf(!!skip)("when something goes wrong mid-session", () => {
   test("the constructor answers commands, and still takes an answer that starts like one", async () => {
     const fake = startFakeProvider();
     const dir = mkdtempSync(join(tmpdir(), "yousim-export-"));
-    const pty = launchPty([], { YOUSIM_MODE: "constructor", ...fakeProviderEnv(fake) }, dir);
+    const env = { YOUSIM_MODE: "constructor", YOUSIM_DB: join(dir, "test.db"), ...fakeProviderEnv(fake) };
+    const pty = launchPty([], env, dir);
     try {
       await pty.expect(/What name should this identity have\?/);
       pty.send("help");
@@ -553,7 +554,25 @@ describe.skipIf(!!skip)("when something goes wrong mid-session", () => {
       expect(fake.calls[1]!.messages.slice(-1)[0]!.content).toBe("help me choose");
       pty.send("export");
       await pty.expect(/Wrote 4 messages to yousim-ada-/);
-      const [file] = readdirSync(dir);
+
+      // Each of these would drop the interview, so none does without a yes.
+      const store = new SqliteStorage(join(dir, "test.db"));
+      const unfinished = await store.createSession("local", { mode: "constructor", name: "other" });
+      store.close();
+      pty.send("quit");
+      await pty.expect(/not saved\. Drop it\? \(y\/N\) $/);
+      pty.send("");
+      await pty.expect(/Drop it[^]*constructor> $/);
+      pty.send("Reset");
+      await pty.expect(/Reset[^]*Drop it\? \(y\/N\) $/);
+      pty.send("n");
+      await pty.expect(/Reset[^]*Drop it[^]*constructor> $/);
+      pty.send("mode Chat");
+      await pty.expect(/Type "done" first, to write ada up\.[^]*constructor> $/);
+      pty.send(`session ${unfinished.id.slice(0, 8)}`);
+      await pty.expect(/no summary to chat with yet\.[^]*constructor> $/);
+
+      const file = readdirSync(dir).find((f) => f.endsWith(".txt"));
       expect(readFileSync(join(dir, file!), "utf8")).toContain("> help me choose");
 
       // Straight to chat with the identity just built, on the model just chosen.
@@ -568,9 +587,19 @@ describe.skipIf(!!skip)("when something goes wrong mid-session", () => {
       expect(fake.calls.slice(-1)[0]!.model).toBe("other-1");
       expect(JSON.stringify(fake.calls.slice(-1)[0]!.messages)).toContain("THE-SUMMARY");
 
+      // The identity survives a reset; only the talk goes.
       pty.send("reset");
-      await pty.expect(/Starting over\.[^]*Paste or type the identity summary/);
+      await pty.expect(/Drop it\? \(y\/N\) $/);
+      pty.send("y");
+      await pty.expect(/Starting over with ada\.[^]*ada> $/);
+      fake.reply = "AGAIN";
+      pty.send("hello");
+      await pty.expect(/AGAIN[^]*ada> $/);
+      expect(JSON.stringify(fake.calls.slice(-1)[0]!.messages)).toContain("THE-SUMMARY");
+      expect(JSON.stringify(fake.calls.slice(-1)[0]!.messages)).not.toContain("HELLO");
       pty.send("exit");
+      await pty.expect(/Starting over[^]*Drop it\? \(y\/N\) $/);
+      pty.send("y");
       expect(await pty.exited).toBe(0);
     } finally {
       await pty.close();
@@ -589,11 +618,13 @@ describe.skipIf(!!skip)("when something goes wrong mid-session", () => {
       pty.type("help\nis what she offers.\n\n");
       await pty.expect(/Identity name: /);
       pty.send("mode constructor");
+      await pty.expect(/Drop it\? \(y\/N\) $/);
+      pty.send("y");
       await pty.expect(/What name should this identity have\?/);
     } finally {
       await pty.close();
     }
-  });
+  }, 30_000);
 
   test("a blank reply is not saved, and a cut-off one is", async () => {
     const fake = startFakeProvider();
