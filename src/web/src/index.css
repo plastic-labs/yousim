@@ -140,6 +140,7 @@ main {
 }
 
 .terminal-line {
+  overflow-wrap: anywhere;
   line-height: 22px;
   white-space: pre-wrap;
 }
