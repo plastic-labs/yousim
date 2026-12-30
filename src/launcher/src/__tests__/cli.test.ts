@@ -90,13 +90,14 @@ test.skipIf(process.platform !== "darwin")("`disconnect` says so when the keycha
 });
 
 test("`web` opens the page, on another port when the usual one is taken", async () => {
+  const h = hermeticEnv(); // its own, for the cleanup below
   // Fails harmlessly if something on this machine has 3000 already.
   let taken: ReturnType<typeof Bun.serve> | undefined;
   try {
     // Every address, not just loopback: macOS would let us bind over this one.
     taken = Bun.serve({ port: 3000, hostname: "0.0.0.0", fetch: () => new Response("someone else") });
   } catch {}
-  // Stands in for the browser. Windows opens one by full path, so not there.
+  // Stands in for the browser. Windows opens its real one, by full path.
   const opened = join(h.home, "opened");
   for (const name of ["open", "xdg-open"]) {
     writeFileSync(join(h.home, name), `#!/bin/sh\necho "$1" > '${opened}'\n`, { mode: 0o755 });
@@ -125,5 +126,11 @@ test("`web` opens the page, on another port when the usual one is taken", async 
     proc.kill();
     await proc.exited;
     taken?.stop(true);
+    try {
+      h.cleanup();
+    } catch (error) {
+      // The real browser Windows opened outlives this test, and keeps files here.
+      if (process.platform !== "win32") throw error;
+    }
   }
 }, 30_000);
