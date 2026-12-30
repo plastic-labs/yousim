@@ -89,8 +89,8 @@ const ARGUMENT: Record<string, RegExp> = {
  * Outside the simulator the line is talk: "help me choose" and "model trains"
  * are answers. There a command has to be the whole line, and look like one.
  */
-export const isWholeCommand = (name: string, args: string[]) =>
-  args.length === 0 || (args.length === 1 && !!ARGUMENT[name]?.test(args[0]!));
+export const isWholeCommand = (name: string, args: string[], argument = ARGUMENT[name]) =>
+  args.length === 0 || (args.length === 1 && !!argument?.test(args[0]!));
 
 export const commandNames = [
   ...metaCommands.map(([name]) => name),
