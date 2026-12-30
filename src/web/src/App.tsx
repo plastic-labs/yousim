@@ -23,7 +23,7 @@ export type HostCommand = {
   help: string;
   /** What its argument looks like. Without a match, outside the simulator the line is talk. */
   arg?: RegExp;
-  run: (args: string[]) => Promise<string>;
+  run: (args: string[], sessionId: string | null) => Promise<string>;
 };
 
 type AppProps = {
@@ -31,10 +31,12 @@ type AppProps = {
   /** Listed by `help`. A name already in `metaCommands` is not supported. A command that changes who is calling must reload the page. */
   commands?: Record<string, HostCommand>;
   /** Shown under the banner. */
-  notice?: string;
+  notice?: React.ReactNode;
+  /** Show the first session `api` lists, with nowhere to type. */
+  readOnly?: boolean;
 };
 
-const App: React.FC<AppProps> = ({ api = localApi, commands = {}, notice }) => {
+const App: React.FC<AppProps> = ({ api = localApi, commands = {}, notice, readOnly = false }) => {
   const [ready, setReady] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>('simulator');
@@ -99,7 +101,7 @@ const App: React.FC<AppProps> = ({ api = localApi, commands = {}, notice }) => {
   }, []);
 
   useEffect(() => {
-    if (scrollRef.current) {
+    if (scrollRef.current && !readOnly) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages, showIntro]);
@@ -216,7 +218,7 @@ const App: React.FC<AppProps> = ({ api = localApi, commands = {}, notice }) => {
     if (cmd === 'reset') return handleReset();
 
     show('command', typed);
-    if (commands[cmd]) show('info', await commands[cmd].run(args));
+    if (commands[cmd]) show('info', await commands[cmd].run(args, sessionId));
     else if (cmd === 'help' || cmd === 'banner') show(cmd, cmd);
     else if (cmd === 'sessions' || cmd === 'session') await runSessions(args[0]);
     else if (cmd === 'mode') await runMode(args[0]);
@@ -599,12 +601,12 @@ const App: React.FC<AppProps> = ({ api = localApi, commands = {}, notice }) => {
 
       <div id="scroll-zone" ref={scrollRef}>
         <div id="terminal">
-          {showIntro && mode === 'simulator' && renderBanner()}
-          {showIntro && mode === 'simulator' && renderHelp()}
+          {showIntro && (mode === 'simulator' || readOnly) && renderBanner()}
+          {showIntro && mode === 'simulator' && !readOnly && renderHelp()}
           {renderMessageBlocks()}
         </div>
 
-        <div id="input-line">
+        {!readOnly && <div id="input-line">
           <div className="input-row">
             {promptNode}
             <Field
@@ -621,7 +623,7 @@ const App: React.FC<AppProps> = ({ api = localApi, commands = {}, notice }) => {
               autoComplete="off"
             />
           </div>
-        </div>
+        </div>}
       </div>
     </main>
   );
