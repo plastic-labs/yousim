@@ -31,6 +31,7 @@ export default defineConfig({
       '/session': 'http://localhost:3000',
       '/sessions': 'http://localhost:3000',
       '/export': 'http://localhost:3000',
+      '/summary': 'http://localhost:3000',
     },
   },
 });

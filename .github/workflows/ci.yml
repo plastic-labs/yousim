@@ -211,7 +211,7 @@ jobs:
       # What npm would actually upload, printed in the log. `npm pack` already
       # ran and the tarball's contents are asserted in packaged.test.ts; this
       # is the manifest-level check that only `publish` performs — a name
-      # collision, a bad `access`, a version already on the registry.
+      # collision, a bad `access`.
       #
       # Note: this is a log-and-eyeball step, not an assertion. `npm publish
       # --dry-run` exits 0 for a package marked private and only warns, so any
@@ -221,4 +221,12 @@ jobs:
       # platforms and locally.
       - name: npm publish --dry-run
         working-directory: src/launcher
-        run: npm publish --dry-run
+        # npm refuses a version it already has, which is every push between a
+        # release and the next version bump.
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ -n "$(npm view "yousim@$version" version)" ]; then
+            echo "::notice::yousim@$version is already on npm, so there is nothing to publish."
+          else
+            npm publish --dry-run
+          fi
