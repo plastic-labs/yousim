@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { api, readReply } from './api';
+import { api as localApi, type Api } from './api';
 import { parseInput } from '../../core/src/commands';
 import {
   terminalConfig, simCommands, metaCommands, commandNames, terminalOnly, keyHints,
@@ -18,7 +18,23 @@ type SessionMessage = {
 const modeOf = (session: any): Mode =>
   modes.find((mode) => mode === session.metadata?.mode) ?? 'simulator';
 
-const App: React.FC = () => {
+/** A command only the host has, such as signing in. */
+export type HostCommand = {
+  help: string;
+  /** What its argument looks like. Without a match, outside the simulator the line is talk. */
+  arg?: RegExp;
+  run: (args: string[]) => Promise<string>;
+};
+
+type AppProps = {
+  api?: Api;
+  /** Listed by `help`, and used ahead of the page's own command of the same name. */
+  commands?: Record<string, HostCommand>;
+  /** Shown under the banner. */
+  notice?: string;
+};
+
+const App: React.FC<AppProps> = ({ api = localApi, commands = {}, notice }) => {
   const [ready, setReady] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>('simulator');
@@ -32,6 +48,8 @@ const App: React.FC = () => {
   const [historyIndex, setHistoryIndex] = useState(0);
   const [tempInput, setTempInput] = useState('');
   const [showIntro, setShowIntro] = useState(true);
+
+  const helpCommands = [...metaCommands, ...Object.entries(commands).map(([cmd, { help }]) => [cmd, help])];
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -198,7 +216,8 @@ const App: React.FC = () => {
     if (cmd === 'reset') return handleReset();
 
     show('command', typed);
-    if (cmd === 'help' || cmd === 'banner') show(cmd, cmd);
+    if (commands[cmd]) show('info', await commands[cmd].run(args));
+    else if (cmd === 'help' || cmd === 'banner') show(cmd, cmd);
     else if (cmd === 'sessions' || cmd === 'session') await runSessions(args[0]);
     else if (cmd === 'mode') await runMode(args[0]);
     else if (cmd === 'model') show('info', await api.model(args.join(' ')));
@@ -240,8 +259,13 @@ const App: React.FC = () => {
       setHistoryIndex(nextHistory.length);
     }
 
-    const parsed = parseInput(trimmed, commandNames);
-    if (parsed.kind === 'meta' && (mode === 'simulator' || isWholeCommand(parsed.name, parsed.args))) {
+    const parsed = parseInput(trimmed, [...commandNames, ...Object.keys(commands)]);
+    if (
+      parsed.kind === 'meta' &&
+      (mode === 'simulator' ||
+        isWholeCommand(parsed.name, parsed.args) ||
+        (parsed.args.length === 1 && commands[parsed.name]?.arg?.test(parsed.args[0])))
+    ) {
       setCommand('');
       // Held until it lands, or a prompt typed meanwhile goes to the old session.
       setSending(true);
@@ -289,8 +313,7 @@ const App: React.FC = () => {
         is_user: false,
       });
 
-      const reader = await api.streamManual(sessionId, commandText);
-      await readReply(reader, (chunk) => updateMessage(assistantId, chunk));
+      await api.streamManual(sessionId, commandText, (chunk) => updateMessage(assistantId, chunk));
     };
 
     /** A turn whose reply arrives whole. */
@@ -337,10 +360,7 @@ const App: React.FC = () => {
           kind: 'auto',
         });
 
-        const reader = await api.streamAuto(sessionId);
-        const gaslitCommand = await readReply(reader, (chunk) =>
-          updateMessage(autoId, chunk)
-        );
+        const gaslitCommand = await api.streamAuto(sessionId, (chunk) => updateMessage(autoId, chunk));
 
         if (gaslitCommand.trim()) {
           await manualStream(gaslitCommand, false);
@@ -403,7 +423,7 @@ const App: React.FC = () => {
       case 'Tab':
         e.preventDefault();
         if (!command) return;
-        const candidates = [...simCommands.map(([cmd]) => cmd), ...metaCommands.map(([cmd]) => cmd)];
+        const candidates = [...simCommands.map(([cmd]) => cmd), ...helpCommands.map(([cmd]) => cmd)];
         const match = candidates.find((cmd) => cmd.startsWith(command));
         if (match) {
           setCommand(match);
@@ -506,7 +526,7 @@ const App: React.FC = () => {
         </div>
       ))}
       <div className="terminal-line">&nbsp;</div>
-      {metaCommands.map(([cmd, desc]) => (
+      {helpCommands.map(([cmd, desc]) => (
         <div className="command-row" key={cmd}>
           <span className="command">{cmd}</span>
           <span>{desc}</span>
@@ -528,6 +548,7 @@ const App: React.FC = () => {
       ))}
       <div className="terminal-line">&nbsp;</div>
       <div className="terminal-line">Welcome to {terminalConfig.title} {terminalConfig.version}</div>
+      {notice && <div className="terminal-line">{notice}</div>}
     </div>
   );
 

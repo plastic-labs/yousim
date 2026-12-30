@@ -7,11 +7,7 @@ const API_BASE = import.meta.env.VITE_API_URL || '';
 // party* page, which is the point: setting a custom header makes a request
 // non-simple, so a hostile tab cannot send one without a preflight the server
 // refuses. The API rejects browser-initiated mutations without it.
-function buildHeaders(json = false): Record<string, string> {
-  const headers: Record<string, string> = { 'X-YouSim-Local': '1' };
-  if (json) headers['Content-Type'] = 'application/json';
-  return headers;
-}
+const LOCAL_HEADERS = { 'X-YouSim-Local': '1' };
 
 /** The server's own reason when it gave one: that is the part a user can act on. */
 async function failure(res: Response, fallback: string): Promise<Error> {
@@ -60,169 +56,166 @@ export async function readReply(
   return reply;
 }
 
-// API client functions
-export const api = {
-  // Create a new session
-  async resetSession(mode?: string): Promise<{ user_id: string; session_id: string }> {
-    const params = new URLSearchParams();
-    if (mode) params.append('mode', mode);
+/**
+ * The page's backend. A host that runs yousim's session routes for many people
+ * passes the headers that say who is calling, and replaces the methods that call
+ * a model with ones that run in the browser.
+ */
+export const createApi = (auth: () => Promise<Record<string, string>> = async () => ({})) => {
+  const buildHeaders = async (json = false): Promise<Record<string, string>> => ({
+    ...LOCAL_HEADERS,
+    ...(json && { 'Content-Type': 'application/json' }),
+    ...(await auth()),
+  });
 
-    const res = await fetch(`${API_BASE}/reset?${params}`, {
-      method: 'POST',
-      headers: buildHeaders(),
-    });
+  return {
+    // Create a new session
+    async resetSession(mode?: string): Promise<{ user_id: string; session_id: string }> {
+      const params = new URLSearchParams();
+      if (mode) params.append('mode', mode);
 
-    if (!res.ok) throw await failure(res, 'Failed to reset session');
-    return res.json();
-  },
+      const res = await fetch(`${API_BASE}/reset?${params}`, {
+        method: 'POST',
+        headers: await buildHeaders(),
+      });
 
-  // Send a manual command
-  async sendManual(sessionId: string, command: string): Promise<string> {
-    const res = await fetch(`${API_BASE}/manual`, {
-      method: 'POST',
-      headers: buildHeaders(true),
-      body: JSON.stringify({ session_id: sessionId, command }),
-    });
+      if (!res.ok) throw await failure(res, 'Failed to reset session');
+      return res.json();
+    },
 
-    if (!res.ok) throw await failure(res, 'Failed to send message');
-    return res.text();
-  },
+    /** Run a command as the visitor. Resolves to the whole reply. */
+    async streamManual(sessionId: string, command: string, onChunk: (chunk: string) => void): Promise<string> {
+      const reader = await streamRequest(`${API_BASE}/manual`, {
+        method: 'POST',
+        headers: await buildHeaders(true),
+        body: JSON.stringify({ session_id: sessionId, command }),
+      });
+      return readReply(reader, onChunk);
+    },
 
-  async streamManual(sessionId: string, command: string): Promise<ReadableStreamDefaultReader<string>> {
-    return streamRequest(`${API_BASE}/manual`, {
-      method: 'POST',
-      headers: buildHeaders(true),
-      body: JSON.stringify({ session_id: sessionId, command }),
-    });
-  },
+    /** Have the model write the next command. */
+    async streamAuto(sessionId: string, onChunk: (chunk: string) => void): Promise<string> {
+      const reader = await streamRequest(`${API_BASE}/auto`, {
+        method: 'POST',
+        headers: await buildHeaders(true),
+        body: JSON.stringify({ session_id: sessionId }),
+      });
+      return readReply(reader, onChunk);
+    },
 
-  async sendAuto(sessionId: string): Promise<string> {
-    const res = await fetch(`${API_BASE}/auto`, {
-      method: 'POST',
-      headers: buildHeaders(true),
-      body: JSON.stringify({ session_id: sessionId }),
-    });
+    // Get session messages
+    async getSession(sessionId?: string): Promise<{ session_id: string; messages: any[] }> {
+      const params = sessionId ? `?session_id=${sessionId}` : '';
+      const res = await fetch(`${API_BASE}/session${params}`, {
+        headers: await buildHeaders(),
+      });
 
-    if (!res.ok) throw await failure(res, 'Failed to send auto command');
-    return res.text();
-  },
+      if (!res.ok) throw await failure(res, 'Failed to get session');
+      return res.json();
+    },
 
-  async streamAuto(sessionId: string): Promise<ReadableStreamDefaultReader<string>> {
-    return streamRequest(`${API_BASE}/auto`, {
-      method: 'POST',
-      headers: buildHeaders(true),
-      body: JSON.stringify({ session_id: sessionId }),
-    });
-  },
+    // List all sessions
+    async getSessions(mode?: string): Promise<any[]> {
+      const params = mode ? `?mode=${mode}` : '';
+      const res = await fetch(`${API_BASE}/sessions${params}`, {
+        headers: await buildHeaders(),
+      });
 
-  // Get session messages
-  async getSession(sessionId?: string): Promise<{ session_id: string; messages: any[] }> {
-    const params = sessionId ? `?session_id=${sessionId}` : '';
-    const res = await fetch(`${API_BASE}/session${params}`, {
-      headers: buildHeaders(),
-    });
+      if (!res.ok) throw await failure(res, 'Failed to get sessions');
+      return res.json();
+    },
 
-    if (!res.ok) throw await failure(res, 'Failed to get session');
-    return res.json();
-  },
+    /** One constructor turn. The first message is the identity's name. */
+    async construct(sessionId: string, message: string): Promise<string> {
+      const res = await fetch(`${API_BASE}/v1/construct`, {
+        method: 'POST',
+        headers: await buildHeaders(true),
+        body: JSON.stringify({ session_id: sessionId, message }),
+      });
 
-  // List all sessions
-  async getSessions(mode?: string): Promise<any[]> {
-    const params = mode ? `?mode=${mode}` : '';
-    const res = await fetch(`${API_BASE}/sessions${params}`, {
-      headers: buildHeaders(),
-    });
+      if (!res.ok) throw await failure(res, 'Failed to send message');
+      return (await res.json()).response;
+    },
 
-    if (!res.ok) throw await failure(res, 'Failed to get sessions');
-    return res.json();
-  },
+    /** Write a constructor session up as an identity. */
+    async summarize(sessionId: string): Promise<string> {
+      const res = await fetch(`${API_BASE}/v1/construct/summary`, {
+        method: 'POST',
+        headers: await buildHeaders(true),
+        body: JSON.stringify({ session_id: sessionId }),
+      });
 
-  /** One constructor turn. The first message is the identity's name. */
-  async construct(sessionId: string, message: string): Promise<string> {
-    const res = await fetch(`${API_BASE}/v1/construct`, {
-      method: 'POST',
-      headers: buildHeaders(true),
-      body: JSON.stringify({ session_id: sessionId, message }),
-    });
+      if (!res.ok) throw await failure(res, 'Failed to write the summary');
+      return (await res.json()).summary;
+    },
 
-    if (!res.ok) throw await failure(res, 'Failed to send message');
-    return (await res.json()).response;
-  },
+    /** The identity a session holds, if it has one yet. */
+    async getSummary(sessionId: string): Promise<string | null> {
+      const res = await fetch(`${API_BASE}/v1/construct/${sessionId}`, { headers: await buildHeaders() });
 
-  /** Write a constructor session up as an identity. */
-  async summarize(sessionId: string): Promise<string> {
-    const res = await fetch(`${API_BASE}/v1/construct/summary`, {
-      method: 'POST',
-      headers: buildHeaders(true),
-      body: JSON.stringify({ session_id: sessionId }),
-    });
+      if (res.status === 404) return null;
+      if (!res.ok) throw await failure(res, 'Failed to get the identity');
+      return (await res.json()).summary;
+    },
 
-    if (!res.ok) throw await failure(res, 'Failed to write the summary');
-    return (await res.json()).summary;
-  },
+    async saveSummary(sessionId: string, summary: string): Promise<void> {
+      const res = await fetch(`${API_BASE}/summary`, {
+        method: 'POST',
+        headers: await buildHeaders(true),
+        body: JSON.stringify({ session_id: sessionId, summary }),
+      });
 
-  /** The identity a session holds, if it has one yet. */
-  async getSummary(sessionId: string): Promise<string | null> {
-    const res = await fetch(`${API_BASE}/v1/construct/${sessionId}`, { headers: buildHeaders() });
+      if (!res.ok) throw await failure(res, 'Failed to save the identity');
+    },
 
-    if (res.status === 404) return null;
-    if (!res.ok) throw await failure(res, 'Failed to get the identity');
-    return (await res.json()).summary;
-  },
+    /** One chat turn, with the identity saved on `identityId`. */
+    async chat(sessionId: string, identityId: string, command: string): Promise<string> {
+      const res = await fetch(`${API_BASE}/chat`, {
+        method: 'POST',
+        headers: await buildHeaders(true),
+        body: JSON.stringify({
+          session_id: sessionId,
+          original_session_id: identityId,
+          command,
+          summary_id: '',
+          summary_message_id: '',
+        }),
+      });
 
-  async saveSummary(sessionId: string, summary: string): Promise<void> {
-    const res = await fetch(`${API_BASE}/summary`, {
-      method: 'POST',
-      headers: buildHeaders(true),
-      body: JSON.stringify({ session_id: sessionId, summary }),
-    });
+      if (!res.ok) throw await failure(res, 'Failed to send message');
+      return res.text();
+    },
 
-    if (!res.ok) throw await failure(res, 'Failed to save the identity');
-  },
+    /** Show the server's model, or switch it. */
+    async model(id?: string): Promise<string> {
+      const res = await fetch(
+        `${API_BASE}/api/model`,
+        id
+          ? { method: 'POST', headers: await buildHeaders(true), body: JSON.stringify({ model: id }) }
+          : { headers: await buildHeaders() }
+      );
 
-  /** One chat turn, with the identity saved on `identityId`. */
-  async chat(sessionId: string, identityId: string, command: string): Promise<string> {
-    const res = await fetch(`${API_BASE}/chat`, {
-      method: 'POST',
-      headers: buildHeaders(true),
-      body: JSON.stringify({
-        session_id: sessionId,
-        original_session_id: identityId,
-        command,
-        summary_id: '',
-        summary_message_id: '',
-      }),
-    });
+      // A server that keeps the choice to itself answers with this page instead.
+      if (res.status === 404 || res.headers.get('content-type')?.includes('html')) {
+        throw new Error('This server does not let you choose the model.');
+      }
+      if (!res.ok) throw await failure(res, 'Failed to reach the model setting');
+      return res.text();
+    },
 
-    if (!res.ok) throw await failure(res, 'Failed to send message');
-    return res.text();
-  },
+    async updateSessionMetadata(sessionId: string, metadata: Record<string, any>): Promise<{ session_id: string; metadata: Record<string, any> }> {
+      const res = await fetch(`${API_BASE}/sessions/${sessionId}/metadata`, {
+        method: 'PUT',
+        headers: await buildHeaders(true),
+        body: JSON.stringify(metadata),
+      });
 
-  /** Show the server's model, or switch it. */
-  async model(id?: string): Promise<string> {
-    const res = await fetch(
-      `${API_BASE}/api/model`,
-      id
-        ? { method: 'POST', headers: buildHeaders(true), body: JSON.stringify({ model: id }) }
-        : { headers: buildHeaders() }
-    );
-
-    // A server that keeps the choice to itself answers with this page instead.
-    if (res.status === 404 || res.headers.get('content-type')?.includes('html')) {
-      throw new Error('This server does not let you choose the model.');
-    }
-    if (!res.ok) throw await failure(res, 'Failed to reach the model setting');
-    return res.text();
-  },
-
-  async updateSessionMetadata(sessionId: string, metadata: Record<string, any>): Promise<{ session_id: string; metadata: Record<string, any> }> {
-    const res = await fetch(`${API_BASE}/sessions/${sessionId}/metadata`, {
-      method: 'PUT',
-      headers: buildHeaders(true),
-      body: JSON.stringify(metadata),
-    });
-
-    if (!res.ok) throw await failure(res, 'Failed to update session metadata');
-    return res.json();
-  },
+      if (!res.ok) throw await failure(res, 'Failed to update session metadata');
+      return res.json();
+    },
+  };
 };
+
+export type Api = ReturnType<typeof createApi>;
+
+export const api = createApi();
