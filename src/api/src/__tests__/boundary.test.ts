@@ -472,7 +472,11 @@ describe("model calls", () => {
       expect((await fetch(`${base}/manual`, turn)).status).toBe(500);
       fake.status = 200;
       expect((await fetch(`${base}/manual`, turn)).status).toBe(200);
-      expect(JSON.stringify(fake.calls.slice(-1))).toContain("welcome to the simulation");
+      const retried = JSON.stringify(fake.calls.slice(-1));
+      expect(retried).toContain("welcome to the simulation");
+      expect(retried.split("/locate ada")).toHaveLength(2); // once: the failed one left no trace
+      expect((await fetch(`${base}/manual`, json({ session_id: "nope", command: "hi" }))).status).toBe(404);
+      expect(fake.calls).toHaveLength(2); // and that one cost nothing
     });
   }, 30_000);
 
@@ -547,11 +551,9 @@ describe("model calls", () => {
         ["/chat", { ...chat, prompt }, 0],
         ["/auto", { session_id }, 0],
         ["/constructor", turn, 0],
-        ["/manual", turn, 0], // stores the command first, so it goes after the check below
-        ["/constructor", turn, 1], // and this one stores its finished reply
+        ["/manual", turn, 0],
       ];
       for (const [path, body, answered] of routes) {
-        if (path === "/manual") expect(await saved()).toBe(before);
         for (const quiet of ["silent", "stall"] as const) {
           const from = fake.calls.length + answered;
           Object.defineProperty(fake, "failMidway", {
@@ -572,7 +574,7 @@ describe("model calls", () => {
           expect(fake.calls.length).toBe(from + 1); // and it went no further
         }
       }
-      expect((await fetch(`${base}/sessions`)).ok).toBe(true);
+      expect(await saved()).toBe(before);
     }, command?.());
   }, 120_000);
 
@@ -735,14 +737,41 @@ describe("model calls", () => {
       expect((await paste("no-such-session", "x")).status).toBe(404);
       expect((await paste(session_id, " \n ")).ok).toBe(false);
       expect((await paste(session_id, "PASTED\n\nSEED")).status).toBe(200);
-      const res = await fetch(
-        `${base}/chat`,
-        json({ session_id, command: "hi", original_session_id: session_id, summary_id: "", summary_message_id: "" })
-      );
-      expect(res.status).toBe(200);
-      expect(fake.calls[fake.calls.length - 1]!.messages.map((m) => m.content).join()).toContain("PASTED\n\nSEED");
+      const chat = async (command: string) => {
+        const ids = { session_id, original_session_id: session_id, summary_id: "", summary_message_id: "" };
+        expect((await fetch(`${base}/chat`, json({ ...ids, command }))).status).toBe(200);
+        return JSON.stringify(fake.calls[fake.calls.length - 1]!.messages);
+      };
+      const first = await chat("FIRST-WORDS");
+      expect(first).toContain("PASTED\\n\\nSEED");
+      // Once each, on that turn and with the prompt kept from it.
+      expect(first.split("FIRST-WORDS")).toHaveLength(2);
+      expect((await chat("SECOND-WORDS")).split("FIRST-WORDS")).toHaveLength(2);
     });
   }, 30_000);
+
+  test("a constructor turn is one model call, and the summary is asked for", async () => {
+    await withAccount(async (base, fake) => {
+      const { session_id } = (await (
+        await fetch(`${base}/reset?mode=constructor`, { method: "POST" })
+      ).json()) as { session_id: string };
+      for (const command of ["ada", "a cartographer"]) {
+        expect((await fetch(`${base}/constructor`, json({ session_id, command }))).status).toBe(200);
+      }
+      expect(fake.calls).toHaveLength(2);
+      const identity = () => fetch(`${base}/identity?session_id=${session_id}`, { method: "POST" });
+      expect((await identity()).status).toBe(404);
+      await fetch(`${base}/v1/construct/summary`, json({ session_id }));
+      expect((await identity()).status).toBe(200);
+    });
+  }, 30_000);
+
+  test("an unknown API path is a 404, not the page", async () => {
+    for (const path of ["/api/nope", "/v1/nope"]) {
+      const res = await createApp().handle(new Request(url(path)));
+      expect([path, res.status, await res.json()]).toEqual([path, 404, { error: "Not found" }]);
+    }
+  });
 });
 
 describe("session metadata", () => {

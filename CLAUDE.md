@@ -20,9 +20,7 @@ agent will find it.
   `scripts/hermetic.ts`, which sets a throwaway `HOME`/`YOUSIM_HOME` and
   `YOUSIM_KEYCHAIN=0` in the environment *before Bun starts*, and strips every
   provider credential from the child. `bun test` on its own has already
-  overwritten a real key in the login keychain, and `yousim config` moves
-  `~/.yousim/credentials.json` when `YOUSIM_HOME` points elsewhere, so a
-  partially-isolated run can relocate the real credential.
+  overwritten a real key in the login keychain.
 - Do not run `yousim connect` or any command that makes a live model call as a
   verification step. Both spend the user's credential, and `connect` opens a
   browser and waits five minutes for a redirect.

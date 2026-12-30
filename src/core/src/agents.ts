@@ -323,7 +323,8 @@ export class Identity {
       this.assistantMessageTwo = ""; // Will be generated
       this.userMessageThree = ""; // Will be set after generating message two
       this.assistantMessageThree = ""; // Will be generated
-      this.userMessageFour = `in general, humans don't like verbosity so keep your responses concise and to the point. you will now be connected to the user who instantiated you.\n\nuser: ${this.userInput}`;
+      // Ends where the user's words begin: stream() sends those as their own message.
+      this.userMessageFour = "in general, humans don't like verbosity so keep your responses concise and to the point. you will now be connected to the user who instantiated you.\n\nuser: ";
     }
   }
 
@@ -372,9 +373,6 @@ export class Identity {
       response3 += chunk;
     }
     this.assistantMessageThree = this.removeAsteriskContent(response3);
-
-    // Set final user message
-    this.userMessageFour = `in general, humans don't like verbosity so keep your responses concise and to the point. you will now be connected to the user who instantiated you.\n\nuser: ${this.userInput}`;
   }
 
   getPrompt(): Message[] {

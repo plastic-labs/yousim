@@ -4,4 +4,5 @@ services:
     ports:
       - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
     env_file:
-      - .env
+      - path: .env
+        required: false

@@ -233,29 +233,14 @@ test("every autoloaded env file is neutralized, not just .env", () => {
 
 // ─── neutralizeCwdEnv vs Bun's actual precedence ───────────────────────────
 //
-// KNOWN FAILING. A real bug, left unfixed deliberately: the work this landed
-// under was the test gate, not the fix.
+// The guard used to compare a variable against its own merge of the cwd .env
+// files, and Bun merges them in another order: it skips .env.local when
+// NODE_ENV=test, and otherwise ranks it above .env.<NODE_ENV>. A key in two files
+// could then look like it came from the shell and stay. OPENAI_BASE_URL is the
+// one that matters: it decides which host receives the user's key.
 //
-// neutralizeCwdEnv attributes a variable to a cwd .env file by comparing
-// process.env against its own merge of those files. That comparison is only
-// sound if its merge order matches Bun's, and it does not:
-//
-//   * Bun skips .env.local entirely when NODE_ENV=test (the Vite/Next
-//     convention). The guard always merges it.
-//   * Bun ranks .env.local ABOVE .env.<NODE_ENV>. The guard's Object.assign
-//     runs .env -> .env.local -> .env.<NODE_ENV>, so the reverse.
-//
-// Either disagreement makes the guard compute the wrong value for a key that
-// appears in two files, see a mismatch, and conclude the live value came from
-// the shell — so it leaves the hostile variable in place. OPENAI_BASE_URL is
-// the one that matters: it decides which host receives the user's key.
-//
-// The existing "every autoloaded env file is neutralized" test above misses
-// this because it puts a different key in each file, so no two files ever
-// disagree about one variable.
-//
-// This is the documented BACKSTOP for platforms where the shebang flags do
-// not apply, which is to say Windows. There, this is live.
+// The test above puts a different key in each file, so it cannot catch this. The
+// guard is the backstop where the shebang flags do not apply, such as Windows.
 
 test("a key in both .env and .env.local is dropped under NODE_ENV=test", () => {
   const cwd = scratch();

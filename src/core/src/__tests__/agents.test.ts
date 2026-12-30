@@ -107,7 +107,7 @@ describe("prompts", () => {
     ["follow-up", "840435a300c53f89", () => new SummaryFollowUp({ summary: "SUMMARY", agentMessage: "AGENT" }).generate(options())],
     [
       "identity",
-      "9e676410a0c927f5",
+      "e3c0126234d19a69",
       async () => {
         const identity = new Identity("SUMMARY", "hi");
         await identity.initialize(options());

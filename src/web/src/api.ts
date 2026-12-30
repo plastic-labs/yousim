@@ -105,7 +105,7 @@ export const createApi = (auth: () => Promise<Record<string, string>> = async ()
 
     // Get session messages
     async getSession(sessionId?: string): Promise<{ session_id: string; messages: any[] }> {
-      const params = sessionId ? `?session_id=${sessionId}` : '';
+      const params = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
       const res = await fetch(`${API_BASE}/session${params}`, {
         headers: await buildHeaders(),
       });
@@ -116,7 +116,7 @@ export const createApi = (auth: () => Promise<Record<string, string>> = async ()
 
     // List all sessions
     async getSessions(mode?: string): Promise<any[]> {
-      const params = mode ? `?mode=${mode}` : '';
+      const params = mode ? `?mode=${encodeURIComponent(mode)}` : '';
       const res = await fetch(`${API_BASE}/sessions${params}`, {
         headers: await buildHeaders(),
       });
@@ -151,7 +151,7 @@ export const createApi = (auth: () => Promise<Record<string, string>> = async ()
 
     /** The identity a session holds, if it has one yet. */
     async getSummary(sessionId: string): Promise<string | null> {
-      const res = await fetch(`${API_BASE}/v1/construct/${sessionId}`, { headers: await buildHeaders() });
+      const res = await fetch(`${API_BASE}/v1/construct/${encodeURIComponent(sessionId)}`, { headers: await buildHeaders() });
 
       if (res.status === 404) return null;
       if (!res.ok) throw await failure(res, 'Failed to get the identity');
@@ -204,7 +204,7 @@ export const createApi = (auth: () => Promise<Record<string, string>> = async ()
     },
 
     async updateSessionMetadata(sessionId: string, metadata: Record<string, any>): Promise<{ session_id: string; metadata: Record<string, any> }> {
-      const res = await fetch(`${API_BASE}/sessions/${sessionId}/metadata`, {
+      const res = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/metadata`, {
         method: 'PUT',
         headers: await buildHeaders(true),
         body: JSON.stringify(metadata),
