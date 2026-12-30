@@ -503,7 +503,7 @@ describe.skipIf(!!skip)("when something goes wrong mid-session", () => {
       expect(lastCall()).toContain("KEPT-ANSWER");
 
       // And the chat that follows, whose summary exists nowhere else.
-      pty.send("yes");
+      pty.send("Yes");
       await pty.expect(/ada> /);
       fake.status = 429;
       pty.send("hi");
@@ -579,6 +579,12 @@ describe.skipIf(!!skip)("when something goes wrong mid-session", () => {
       fake.reply = "THE-SUMMARY";
       pty.send("done");
       await pty.expect(/Would you like to chat/);
+      pty.send("sure");
+      await pty.expect(/sure[^]*Would you like to chat[^]*\(yes\/no\) $/);
+      pty.send("No");
+      await pty.expect(/No\n[^]*Drop it\? \(y\/N\) $/);
+      pty.send("");
+      await pty.expect(/No\n[^]*Drop it[^]*Would you like to chat[^]*\(yes\/no\) $/);
       pty.send("mode chat");
       await pty.expect(/Initializing identity[^]*ada> /);
       fake.reply = "HELLO";
@@ -601,6 +607,34 @@ describe.skipIf(!!skip)("when something goes wrong mid-session", () => {
       await pty.expect(/Starting over[^]*Drop it\? \(y\/N\) $/);
       pty.send("y");
       expect(await pty.exited).toBe(0);
+    } finally {
+      await pty.close();
+      fake.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("a saved identity can be left without a question until someone talks to it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "yousim-saved-"));
+    const store = new SqliteStorage(join(dir, "test.db"));
+    const { id } = await store.createSession("local", { mode: "constructor", name: "ada" });
+    await store.insertSummary(id, "local", "THE-SUMMARY");
+    store.close();
+    const fake = startFakeProvider();
+    const env = { YOUSIM_DB: join(dir, "test.db"), ...fakeProviderEnv(fake) };
+    let pty = launchPty(["resume", id], env);
+    try {
+      await pty.expect(/ada> $/);
+      pty.send("quit");
+      expect(await pty.exited).toBe(0);
+      await pty.close();
+
+      pty = launchPty(["resume", id], env);
+      await pty.expect(/ada> $/);
+      pty.send("hi");
+      await pty.expect(/ok\.[^]*ada> $/);
+      pty.send("quit");
+      await pty.expect(/Drop it\? \(y\/N\) $/);
     } finally {
       await pty.close();
       fake.stop();

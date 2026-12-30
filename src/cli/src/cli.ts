@@ -701,7 +701,7 @@ async function runConstructor(rl: readline.Interface): Promise<{ summary: string
 
   const constructorHistory: Message[] = [];
   let summaryText = "";
-  const { talk } = unsavedMode(
+  const { talk, run } = unsavedMode(
     rl,
     "constructor",
     agentOptions,
@@ -787,26 +787,23 @@ async function runConstructor(rl: readline.Interface): Promise<{ summary: string
 
   console.log(theme.info("Identity summary generated."));
 
-  // Ask if they want to chat
-  const chatChoice = await talk(
-    rl,
-    theme.info("Would you like to chat with this identity? (yes/no) ")
-  );
-
-  // `mode chat` here means this identity, whose summary exists nowhere else.
-  const switched = chatChoice === null && pendingMode === "chat";
-  if (switched) pendingMode = null;
-
-  if (switched || chatChoice === "yes" || chatChoice === "y") {
-    return { summary: summaryText, name };
+  // Ask if they want to chat. Only a clear answer counts: a wrong guess here
+  // would drop the summary, which exists nowhere else.
+  for (;;) {
+    const choice = await talk(rl, theme.info("Would you like to chat with this identity? (yes/no) "));
+    // `mode chat` means this identity too.
+    if (choice === null && pendingMode !== "chat") return null;
+    if (choice === null || /^y(es)?$/i.test(choice)) {
+      pendingMode = null;
+      return { summary: summaryText, name };
+    }
+    if (/^no?$/i.test(choice) && (await run("exit", []))) return null;
   }
-
-  return null;
 }
 
 // ─── Mode: Chat ────────────────────────────────────────────────────────────
 
-async function runChat(rl: readline.Interface, summary?: string, identityName?: string) {
+async function runChat(rl: readline.Interface, summary?: string, identityName?: string, saved = false) {
   const agentOptions = getAgentOptions();
 
   let activeSummary = summary;
@@ -823,11 +820,13 @@ async function runChat(rl: readline.Interface, summary?: string, identityName?: 
         : [],
     }),
     (sure) => ({
+      // A saved identity nobody has talked to yet is no loss.
+      mayLeave: async () => (saved && !identity) || sure(),
       // Keeps the identity, which may exist nowhere else.
       reset: async () => {
-        if (!identity || !(await sure())) return {};
+        if (identity && !(await sure())) return {};
         identity = undefined;
-        return { output: `Starting over with ${name}.` };
+        return { output: activeSummary ? `Starting over with ${name || "this identity"}.` : "Nothing to start over yet." };
       },
     })
   );
@@ -974,7 +973,7 @@ async function openSession(rl: readline.Interface, full: string): Promise<void> 
     process.exitCode = 1;
     return;
   }
-  await runChat(rl, summary, name);
+  await runChat(rl, summary, name, true);
 }
 
 export async function resumeSession(idOrPrefix?: string) {

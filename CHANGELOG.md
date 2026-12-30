@@ -30,6 +30,9 @@ independently, on purpose.
 ### Fixed
 
 - `model <id>` lasts through a switch of mode in the terminal.
+- Answering "Yes" to "Would you like to chat with this identity?" quit and lost it.
+  In the terminal's constructor and chat, leaving now asks before dropping anything.
+- On Windows, opening the browser could run a program from the current folder.
 - An empty line in the constructor asks again instead of being sent as an answer.
 - The README said an installed `yousim` runs with only Bun. It needs Node on `PATH`.
 - The server could look for its page outside its own package.
