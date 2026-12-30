@@ -4,17 +4,19 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { buildBinary } from "../../../../scripts/binary";
-import { hermeticEnv, type Hermetic } from "../../../../scripts/hermetic";
+import { REPO_ROOT, hermeticEnv, type Hermetic } from "../../../../scripts/hermetic";
 
 let bin: string;
 let dir: string;
 let h: Hermetic;
 
-beforeAll(async () => {
+beforeAll(() => {
   h = hermeticEnv({ PORT: "0" });
   dir = mkdtempSync(join(tmpdir(), "yousim-binary-"));
-  const built = await buildBinary();
+  // In its own process: Bun.build misreads files after a long run of tests.
+  const build = Bun.spawnSync([process.execPath, "--no-env-file", join(REPO_ROOT, "scripts", "binary.ts")]);
+  if (build.exitCode !== 0) throw new Error(`${build.stdout}${build.stderr}`);
+  const built = build.stdout.toString().trim();
   bin = join(dir, basename(built)); // moved, so nothing can be found next to the build
   copyFileSync(built, bin);
   mkdirSync(join(dir, "cwd"));

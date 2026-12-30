@@ -9,7 +9,7 @@ import {
 } from "@yousim/core";
 import * as readline from "readline";
 import { spawn } from "node:child_process";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -55,7 +55,8 @@ export async function openBrowser(url: string): Promise<boolean> {
   // whole contract here: the caller prints the URL for the user to open themselves.
   return new Promise<boolean>((resolve) => {
     try {
-      const child = spawn(cmd!, [...args, url], { stdio: "ignore" });
+      // Not from the user's folder: Windows locks it for as long as the browser runs.
+      const child = spawn(cmd!, [...args, url], { stdio: "ignore", cwd: parse(process.execPath).root });
       child.once("error", () => resolve(false));
       child.once("exit", (code) => resolve(code === 0));
     } catch {
