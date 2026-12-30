@@ -16,6 +16,7 @@
     "test": "bun run scripts/hermetic.ts",
     "test:live": "bun run scripts/hermetic.ts --live",
     "pack": "bun run scripts/package.ts",
+    "binary": "bun run scripts/binary.ts",
     "test:ci": "bun run typecheck && bun run pack && bun run scripts/hermetic.ts --coverage",
     "start:api": "bun run --filter '@yousim/api' start",
     "start:cli": "bun run src/cli/src/cli.ts"

@@ -9,6 +9,7 @@ import {
 } from "@yousim/core";
 import * as readline from "readline";
 import { spawn } from "node:child_process";
+import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -36,9 +37,13 @@ function describeStorage(where: "keychain" | "file"): string {
     : `Key stored in ${describeCredentialsFile()}.`;
 }
 
-async function openBrowser(url: string): Promise<boolean> {
-  const cmd =
-    process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
+export async function openBrowser(url: string): Promise<boolean> {
+  // Windows looks for a bare name in the current folder first, so any folder
+  // could supply the program. Hence the full path there.
+  const [cmd, ...args] =
+    process.platform === "win32"
+      ? [join(process.env.SystemRoot ?? "C:\\Windows", "System32", "rundll32.exe"), "url.dll,FileProtocolHandler"]
+      : [process.platform === "darwin" ? "open" : "xdg-open"];
   // `node:child_process` rather than `Bun.spawn`, so this one function serves
   // both runtimes. The failure path needs care in the translation: Bun.spawn
   // *throws* when the binary is missing, so a `try`/`catch` was enough, but
@@ -46,12 +51,11 @@ async function openBrowser(url: string): Promise<boolean> {
   // never happen — leaving the promise pending forever, and the process with
   // an unhandled error. Hence the explicit listener.
   //
-  // A missing binary is the normal case on Windows, where `start` is a cmd.exe
-  // builtin and not an executable at all. Returning false is the whole
-  // contract here: the caller prints the URL for the user to open themselves.
+  // A missing binary is normal on a machine with no desktop. Returning false is the
+  // whole contract here: the caller prints the URL for the user to open themselves.
   return new Promise<boolean>((resolve) => {
     try {
-      const child = spawn(cmd, [url], { stdio: "ignore" });
+      const child = spawn(cmd!, [...args, url], { stdio: "ignore" });
       child.once("error", () => resolve(false));
       child.once("exit", (code) => resolve(code === 0));
     } catch {

@@ -100,7 +100,7 @@ repo's `./.env` must not be able to widen the bind.
 | `src/api`       | `@yousim/api`      | Elysia server for local use, plus `/v1/construct`                    |
 | `src/web`       | `@yousim/web`      | React/Vite web UI, served by the API from the same origin            |
 | `src/launcher`  | `yousim`           | The published binary: subcommand dispatch and config resolution      |
-| `openclaw/`     | —                  | Skill wrapping `/v1/construct`                                       |
+| `skills/`       | —                  | Agent skill: the prompts, run on the caller's own model              |
 
 `src/cli` and `src/api` both depend on `@yousim/core` via `workspace:*`, so
 core changes are live immediately for both.
@@ -151,12 +151,8 @@ listener, `node:fs` for the transcript export and the SPA fallback,
 the server adapter **on both runtimes** — it is `node:http` underneath, so one
 adapter means one code path instead of two that have to be kept in agreement.
 
-Two upstream details that already cost time:
+One upstream detail that already cost time:
 
-- `@elysiajs/static` before **1.4.10** is broken on any non-Bun runtime: its
-  etag path confuses the global `crypto` with the `node:crypto` module it meant
-  to lazy-load, throws, and serves a `404 NOT_FOUND` for every asset. Do not
-  downgrade it.
 - Node's ESM resolver requires a file extension on relative specifiers, and
   this repo's TypeScript is extensionless. So **Node cannot import this source
   tree** — only the bundle, where the relative imports are gone. That is why
@@ -194,6 +190,27 @@ incidental: it decides which branch of the conditional `exports` the bundler
 resolves. `--target bun` would inline `bun:sqlite` behind a `node` shebang and
 die at the first database open. Bun users run from source, or from a
 bun-targeted build; the Bun driver is not dead code.
+
+### The standalone binaries
+
+`scripts/binary.ts` compiles the launcher and Bun into one file per platform.
+Two things there are easy to undo by accident:
+
+- **A compiled binary loads `./.env` and `./bunfig.toml` unless told not to**, so
+  the shebang section above does not cover it. `autoloadDotenv` and
+  `autoloadBunfig` are off, and `binary.test.ts` runs the real file from a folder
+  that has both.
+- Nothing is on disk next to a binary. The web page is compiled in by replacing
+  `src/api/src/embedded.ts` during the build, so anything else the server reads
+  from its own package has to go through there too.
+
+### Releasing
+
+Bump `src/launcher/package.json`, move the changelog's Unreleased section under
+the version, merge, then push the tag `v<version>`. `.github/workflows/release.yml`
+does the rest: gate, binaries, npm, GitHub release. A version with a hyphen goes to
+npm's `next` tag. npm trusts that workflow **by file name**, so it cannot be renamed
+without changing the setting on npmjs.com.
 
 ### Proving it, rather than assuming it
 
@@ -488,9 +505,9 @@ the absence of symlinks and the presence of all three copies. Do not
 reintroduce the shortcut, and do not use one for a new `files` entry either.
 
 The three copies are gitignored build output. `src/api/src/index.ts` therefore
-looks for the assets in two places — `../public` next to the bundle in the
-published package, `../../web/dist` in a clone — instead of relying on a
-tracked link.
+reads the assets from `../public` when it runs from a `dist/` folder, which is the
+published package, and from `../../web/dist` in a clone. It picks by where it is and
+never by what exists: from an installed bundle the second path is another package.
 
 **No lifecycle script may live in `src/launcher/package.json`.** npm copies
 `scripts` into the packed manifest verbatim, and a published package must not
@@ -590,6 +607,8 @@ Suites, and what each is actually for:
 | `cli/__tests__/launch.test.ts` | the interactive CLI, through a real terminal (skipped on Windows) |
 | `launcher/__tests__/cli.test.ts` | exit codes, stdout and stderr, no key in `config` output |
 | `launcher/__tests__/packaged.test.ts` | what `npm pack` actually ships |
+| `launcher/__tests__/binary.test.ts` | the standalone binary: hostile folder, database, web page |
+| `launcher/__tests__/update.test.ts` | the new-version notice: when it asks, and that it fails silently |
 | `launcher/__tests__/hostile-dir.test.ts` | the published command, launched from a malicious cwd |
 
 `runtime-parity.test.ts` is the other one to keep honest, and the trap it

@@ -10,6 +10,7 @@
   "types": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./embedded": "./src/embedded.ts",
     "./sessions": "./src/sessions.ts"
   },
   "scripts": {
@@ -19,7 +20,6 @@
   "dependencies": {
     "@elysiajs/cors": "^1.4.0",
     "@elysiajs/node": "1.4.5",
-    "@elysiajs/static": "^1.4.10",
     "@yousim/core": "workspace:*",
     "elysia": "^1.4.13"
   },

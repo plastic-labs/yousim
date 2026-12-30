@@ -1179,7 +1179,7 @@ describe("injected storage and user resolution", () => {
         plugins: [{
           name: "trap",
           setup(b) {
-            b.onResolve({ filter: /^(node:)?(fs|path|os|child_process)(\/|$)|sqlite$|^ai$|^@ai-sdk/ }, ({ path }) => {
+            b.onResolve({ filter: /^(node:)?(fs|path|os|net|child_process)(\/|$)|sqlite$|^ai$|^@ai-sdk/ }, ({ path }) => {
               found.add(path);
               return { path, external: true };
             });

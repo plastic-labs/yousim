@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { parseInput } from "@yousim/core";
-import { commandNames, isWholeCommand } from "../../../web/src/config";
+import { isWholeCommand, parseInput } from "@yousim/core";
+import { commandNames } from "../../../web/src/config";
 
 test("the web page answers every CLI command instead of sending it to the model", () => {
   // In a child: importing the CLI connects saved accounts for the whole process.

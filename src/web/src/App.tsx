@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api as localApi, type Api } from './api';
-import { parseInput } from '../../core/src/commands';
+import { isWholeCommand, parseInput } from '../../core/src/commands';
 import {
   terminalConfig, simCommands, metaCommands, commandNames, terminalOnly, keyHints,
-  modes, modeIntro, isWholeCommand, type Mode,
+  modes, modeIntro, type Mode,
 } from './config';
 import './index.css';
 
@@ -179,7 +179,7 @@ const App: React.FC<AppProps> = ({ api = localApi, commands = {}, notice, readOn
 
   const runMode = async (wanted?: string) => {
     if (!wanted) return show('info', `current mode: ${mode}`);
-    const next = modes.find((m) => m === wanted);
+    const next = modes.find((m) => m === wanted.toLowerCase());
     if (!next) return show('info', `unknown mode "${wanted}": simulator, constructor, or chat`);
     // Read before leaving, so chatting with an identity just built needs no paste.
     if (next === 'chat' && mode === 'constructor' && name) {
